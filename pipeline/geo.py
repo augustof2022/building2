@@ -275,7 +275,7 @@ def unit(id, name, lv, poly, toilet=None, floor='tile', desc='', use='', lights=
     if toilet: tb = sbox(*toilet); room = pg.difference(tb.buffer(.1, join_style=2))
     flat(lv, 'body', floor, room, z)
     flat(lv, 'ceil', 'ceiling', room, z + CH, False)
-    if toilet: flat(lv, 'body', 'wctile', tb, z); flat(lv, 'ceil', 'ceiling', tb, z + CH, False, .7)
+    if toilet: flat(lv, 'body', 'wctile', tb.buffer(.1, join_style=2).intersection(pg), z); flat(lv, 'ceil', 'ceiling', tb, z + CH, False, .7)
     walk(pg, z)
     x0, y0, x1, y1 = room.bounds
     nx = max(2, round((x1 - x0) / 2.5)); ny = max(2, round((y1 - y0) / 2.4)); pts = []
@@ -417,12 +417,13 @@ def core_stair(lv0, z0, z1):
     face(lv0, 'body', 'paint', [(1.4, 10.7, zl - .18), (1.4, 13.55, zl - .18), (1.4, 13.55, zl), (1.4, 10.7, zl)], (1, 0, 0), .5)
     walk(sbox(.2, 10.7, 1.42, 13.55), round(zl, 3))
     # centre wall, following the flights
-    prism(lv0, 'body', [(1.4, 12.07), (4.4, 12.07), (4.4, 12.17), (1.4, 12.17)], z0, z1 + 1.0 if False else z1 - .35, 'paint', top='cap')
+    prism(lv0, 'body', [(1.4, 12.07), (4.4, 12.07), (4.4, 12.17), (1.4, 12.17)], z0, z1, 'paint', top='cap')
     orect(lv0, 1.4, 12.07, 4.4, 12.17, z0, z1 - .3)
     h = .9
     for (xa, za, xb, zb, y) in ((4.35, z0 + r, 1.45, zl, 12.03), (1.45, zl + r, 4.35, z1, 12.21)):
         bar(lv0, 'body', 'chrome', (xa, y, za + h), (xb, y, zb + h), .04, .04, step=.5)
     lamp(lv0, .9, 12.1, min(z1 - .5, zl + 2.3), 34, 'spot', .1)
+    tube_light(lv0, 2.7, 10.8, z0 + 3.0); tube_light(lv0, 2.7, 13.45, zl + 2.75)
 
 HOLE = sbox(.2, 10.7, 4.4, 13.55)
 
@@ -430,8 +431,13 @@ def core_walls(lv, h=None):
     z = Z[lv]; h = h or CH + .3; zt = Z[{'B1': 'G', 'G': 'L2', 'L2': 'L3', 'L3': 'R'}[lv]] - .35
     wallbox(lv, .2, 10.475, 4.0, 10.7, z, z + CH, 'paint'); wallbox(lv, .2, 13.55, 4.0, 13.7, z, z + CH, 'paint')
     if zt > z + CH + .02:
-        box(lv, 'ceil', .2, 10.475, 4.0, 10.7, z + CH, zt, 'paint', N=None, solid=False); box(lv, 'ceil', .2, 13.55, 4.0, 13.7, z + CH, zt, 'paint', S=None, solid=False)
+        t_ = 1.2 if lv == 'B1' else zt; box(lv, 'ceil', .2, 10.475, 4.0, 10.7, z + CH, t_, 'paint', N='concpaint' if lv == 'B1' else None, solid=False); box(lv, 'ceil', .2, 13.55, 4.0, 13.7, z + CH, t_, 'paint', S='concpaint' if lv == 'B1' else None, solid=False)
     awall(lv, 10.7, 13.55, z - .35, zt)
+    if lv != 'L3':
+        zn = zt + .35; hb = z + CH
+        face(lv, 'ceil', 'paint', [(.2, 10.7, zt), (4.4, 10.7, zt), (4.4, 10.7, zn), (.2, 10.7, zn)], (0, 1, 0)); face(lv, 'ceil', 'paint', [(.2, 13.55, zt), (4.4, 13.55, zt), (4.4, 13.55, zn), (.2, 13.55, zn)], (0, -1, 0))
+        face(lv, 'ceil', 'paint', [(4.0, 10.7, hb), (4.4, 10.7, hb), (4.4, 10.7, zt), (4.0, 10.7, zt)], (0, 1, 0)); face(lv, 'ceil', 'paint', [(4.0, 13.55, hb), (4.4, 13.55, hb), (4.4, 13.55, zt), (4.0, 13.55, zt)], (0, -1, 0))
+        face(lv, 'ceil', 'fascia', [(4.4, 10.7, t_ - .005), (4.4, 13.55, t_ - .005), (4.4, 13.55, zn), (4.4, 10.7, zn)], (-1, 0, 0))
 
 def upper_wing_front(lv, gaps_u):
     pass
@@ -444,12 +450,15 @@ def build():
     fx = lambda y: xo(y)
     def fascia(lv, z, th, pts, mat='fascia'):
         for a, b in zip(pts, pts[1:]):
-            d = math.hypot(b[0] - a[0], b[1] - a[1]); n = ((b[1] - a[1]) / d, -(b[0] - a[0]) / d, 0)
+            d = math.hypot(b[0] - a[0], b[1] - a[1]); n = (-(b[1] - a[1]) / d, (b[0] - a[0]) / d, 0)
             face(lv, 'body', mat, [(*a, z - th), (*b, z - th), (*b, z), (*a, z)], n)
     for lv, z in (('L2', Z['L2']), ('L3', Z['L3']), ('R', Z['R'] + .12)):
         th = .35 if lv != 'R' else .47
-        fascia(lv, z + .02, th + .02, [(xo(12.5) - .2, 12.5), (9.8, 12.5), (9.8, 35.5), (0, 35.5)][::-1])
-        solids.append((foot, z - th, z - .02, 'body'))
+        fascia(lv, z, th, [(xo(12.5) - .2, 12.5), (9.8, 12.5), (9.8, 35.5), (0, 35.5)][::-1])
+        solids.append((foot.difference(HOLE) if lv != 'R' else foot, z - th + .03, z - .04, 'body'))
+        # structural slab, so nothing shows through at thresholds and wall tops
+        dn = {'L2': 'G', 'L3': 'L2', 'R': 'L3'}[lv]; hole = HOLE.buffer(.004, join_style=2) if lv != 'R' else Polygon(); flat(dn, 'ceil', 'conclight', foot.difference(hole), z - th + .02, False, .3)
+        if lv != 'R': flat(lv, 'body', 'concfloor', foot.difference(hole).difference(sbox(0, 0, 20, 3.4)), z - .035, True, .3); flat(lv, 'body', 'concfloor', foot.intersection(sbox(0, 0, 20, 3.4)), z - .05, True, .3)
     # balcony soffits, timber as in the render
     soff = lambda lv: Polygon([(CX + .05, 10.65), (xr(10.65), 10.65), (xr(12.5), 12.5), (9.8, 12.5), (9.8, 35.5), (.2, 35.5), (.2, 33.7), (CX + .05, 33.7)])
     for lv, up in (('G', 'L2'), ('L2', 'L3'), ('L3', 'R')):
@@ -471,7 +480,7 @@ def build():
         face(lv, 'body', 'extgrey', [(0, 0, z0), (0, 35.5, z0), (0, 35.5, z1), (0, 0, z1)], (-1, 0, 0), .3)
         solids.append((sbox(0, 0, .2, 35.5), z0, z1, 'body'))
         face(lv, 'body', 'extgrey', [(0, 35.5, z0), (.2, 35.5, z0), (.2, 35.5, z1), (0, 35.5, z1)], (0, 1, 0), .6)
-        awall(lv, 33.7, 35.5, max(z0, Z.get(lv, 0)), z1, 'extwhite')
+        awall(lv, 33.7, 35.5, z0, z1, 'extwhite')
         a, b = (xo(2.27), 2.27), (xo(12.5), 12.5)
         L = math.hypot(b[0] - a[0], b[1] - a[1])
         face(lv, 'body', 'extwhite', [(*b, z0), (*a, z0), (*a, z1), (*b, z1)], ((b[1] - a[1]) / L, -(b[0] - a[0]) / L, 0), .3)
@@ -490,13 +499,18 @@ def build():
     toilet_rear(lv, 14.2, 15.77, 2.87, 5.55, 'E')
     wallbox(lv, 14.05, yr(14.05), 14.2, 5.65, z, z + CH, 'paint', E='paint')
     partition('U5', 'U6', lv, [(5.925, 10.25)], at=14.125, axis='v')
+    site = Polygon([(.2, .05), (19.4, 2.3), (xr(12), 12), (.2, 12)])
     def rear_balcony(lv, poly, x0, x1, wall_y, door, z):
         flat(lv, 'body', 'walktile', poly, z - .03); walk(poly.buffer(.12), z - .02)
         a, b = (x0, yr(x0) + .05), (x1, yr(x1) + .05)
         prism(lv, 'body', [a, b, (b[0], b[1] + .12), (a[0], a[1] + .12)], z - .35, z + .5, 'extwhite', top='extwhite', dens=.6)
         railing(lv, [(a[0], a[1] + .06), (b[0], b[1] + .06)], z + .45, h=.62)
-        flat(lv, 'ceil', 'soffit', poly, z + CH + .29, False, .6)
-        cx = poly.centroid; downlight(lv, cx.x, cx.y, z + CH + .285, 30)
+        zc = Z['L2' if lv == 'G' else 'L3'] - .355; flat(lv, 'ceil', 'soffit', poly.buffer(.06, join_style=2).intersection(site), zc, False, .6); P = list(poly.exterior.coords)[:-1]
+        if not poly.exterior.is_ccw: P = P[::-1]
+        for q0, q1 in zip(P, P[1:] + P[:1]):          # walls carry on up to the slab
+            if abs(q0[1] - yr(q0[0])) < .3 and abs(q1[1] - yr(q1[0])) < .3 and abs(q1[0] - q0[0]) > .5: continue
+            d = math.hypot(q1[0] - q0[0], q1[1] - q0[1]); face(lv, 'ceil', 'extwhite', [(*q0, z + CH - .02), (*q1, z + CH - .02), (*q1, zc), (*q0, zc)], (-(q1[1] - q0[1]) / d, (q1[0] - q0[0]) / d, 0), .6)
+        cx = poly.centroid; downlight(lv, cx.x, cx.y, zc - .005, 30)
         d0, d1 = door
         return d0, d1
     def balcony_wall(lv, x0, x1, y0, y1, z, d, skew=False):
@@ -529,7 +543,7 @@ def build():
     flat(lv, 'body', 'walktile', com, z); walk(com.buffer(.03, join_style=2), z)
     core_stair('G', Z['G'], Z['L2'])
     # front edge of the slab above the basement ramp
-    box(lv, 'body', .2, 33.66, 9.8, 33.76, .9, z, 'fascia', N=None, T='fascia', dens=.6)
+    box(lv, 'body', .2, 33.66, 9.8, 33.76, .9, z, 'fascia', N='conclight', T='fascia', B='fascia', dens=.6)
     box(lv, 'body', 9.7, 28.7, 9.8, 33.7, .9, z, 'fascia', W=None, S=None, N=None, dens=.5)
     railing(lv, [(8.02, 33.68), (9.78, 33.68)], z)
     railing(lv, [(9.82, 13.72), (13.3, 13.72)], z)
@@ -665,7 +679,7 @@ def build():
     lv = 'R'; z = Z['R'] + .12
     top = Polygon([(0.2, .2), (xr(2.4), 2.47), (xr(12.5), 12.5), (9.8, 12.5), (9.8, 35.5), (.2, 35.5)])
     inner = Polygon([(.2, .2), (xr(2.4), 2.4), (xr(10.2), 10.2), (7.6, 10.2), (7.6, 33.4), (.2, 33.4)])
-    flat(lv, 'body', 'roofdeck', top.difference(inner), z + .02, dens=.35)
+    flat(lv, 'body', 'roofdeck', top.difference(inner), z, dens=.35)
     rz = lambda d: 12.35 + .62 * d
     A = [(.2, .27, rz(1)), (7.6, 10.2, rz(0)), (7.6, 33.4, rz(0)), (.2, 33.4, rz(1))]; q = math.hypot(.62 / 7.4, 1)
     face(lv, 'body', 'metalroof', A, (.62 / 7.4 / q, 0, 1 / q), .35)
@@ -683,12 +697,13 @@ def build():
     flat(lv, 'body', 'extwhite', [(xr(2.4), 2.4), (xo(2.4), 2.4), (xo(12.5), 12.5), (xr(12.5), 12.5)], 13.0, dens=.3); rwall(lv, 2.4, 12.5, z, 13.0, 'extwhite', .3)
     # rear outside faces above and between floors
     for lv2, z0, z1 in (('G', 4.5, 4.8), ('L2', 8.15, 8.3)):
-        prism(lv2, 'ceil', [(0, 0), (19.5, 2.27), (19.5, 2.47), (0, .2)], z0, z1, 'extgrey', {2: None}, dens=.25, solid=False)
+        prism(lv2, 'ceil', [(0, 0), (19.5, 2.27), (19.5, 2.47), (0, .2)], z0, z1, 'extgrey', {2: 'extwhite'}, bot='extwhite', dens=.25, solid=False)
     for z0 in (Z['L2'], Z['L3']): prism('L2' if z0 < 6 else 'L3', 'body', [(0, 0), (19.5, 2.27), (19.5, 2.33), (0, .06)], z0 - .35, z0, 'fascia', {2: None}, dens=.3, solid=False)
+    flat('L3', 'ceil', 'extwhite', [(0, 0), (19.5, 2.27), (19.5, 2.47), (0, .2)], 11.65, False, .4)
     # ------------------------------------------------ SITE
     rampL = [(3.75, 42.3), (3.65, 37.2), (2.6, 36.3), (1.3, 35.5), (.6, 34.7), (.3, 33.7), (.25, 31.0)]
     rampR = [(8.35, 42.5), (8.15, 37.2), (7.6, 35.5), (6.6, 34.1), (5.0, 32.6), (4.15, 31.4), (4.0, 30.0)]
-    rz_ = [0.0, -1.2, -1.6, -1.95, -2.25, -2.4, -2.4]
+    rz_ = [0.0, -.72, -.88, -1.02, -1.14, -1.27, -1.62]      # 2.40 m of headroom under the building edge, as noted on the plan
     rpoly = Polygon(rampL + rampR[::-1])
     slope = lambda y: .9 if y < 36.2 else max(0, .9 - .9 * (y - 36.2) / 6.2)
     fc = Polygon([(9.8, 13.7), (13.3, 13.7), (13.3, 15.05), (xr(15.05), 15.05), (xr(36.2), 36.2), (8.05, 36.2), (7.85, 35.9), (6.6, 34.1), (6.2, 33.7), (9.8, 33.7)]).difference(rpoly.buffer(.15))
@@ -703,7 +718,9 @@ def build():
             zz = {a: za, b: zb, c_: zb, d: za}; face(S, 'body', 'rampconc', [(*p, zz[p]) for p in tri], (-t[0] * g / q, -t[1] * g / q, 1 / q), .8)
         m0, m1 = ((a[0] + d[0]) / 2, (a[1] + d[1]) / 2), ((b[0] + c_[0]) / 2, (b[1] + c_[1]) / 2)
         walk(Polygon([a, b, c_, d]).buffer(.03), 0, [*m0, za, *m1, zb])
+    flat(S, 'body', 'concfloor', Polygon([(9.8, 12.5), (xr(12.5), 12.5), (xr(28.6), 28.6), (9.8, 28.6)]), .865, True, .3)
     def kerb(pts, side, zbs, ztop):
+        a, b = pts[0], pts[1]; L = math.hypot(b[0] - a[0], b[1] - a[1]); q_ = (a[0] - (b[1] - a[1]) / L * .16 * side, a[1] + (b[0] - a[0]) / L * .16 * side); face(S, 'body', 'concrete', [(*a, zbs[0] - .1), (*q_, zbs[0] - .1), (*q_, ztop(a)), (*a, ztop(a))], (0, 1, 0), .8)
         for i in range(len(pts) - 1):
             a, b = pts[i], pts[i + 1]; L = math.hypot(b[0] - a[0], b[1] - a[1]); n = (-(b[1] - a[1]) / L * .16 * side, (b[0] - a[0]) / L * .16 * side)
             z0 = min(zbs[i], zbs[i + 1]) - .1; z1a, z1b = ztop(a), ztop(b)
@@ -716,7 +733,7 @@ def build():
     gl = Polygon([(.2, 33.75), (3.6, 37.15), (3.7, 42.3), (.2, 42.1)]).difference(rpoly.buffer(.16)); gl = gl if gl.geom_type == 'Polygon' else max(gl.geoms, key=lambda g: g.area)
     flat(S, 'body', 'pave', gl, .05, dens=.5)
     # existing stall, bottom left of the site plan
-    box(S, 'body', .3, 37.5, 3.45, 42.0, .05, 2.85, 'extgrey', T='roofdeck', dens=.6); box(S, 'body', .2, 37.4, 3.55, 42.12, 2.85, 3.05, 'fascia', T='roofdeck', B='fascia', dens=.5)
+    box(S, 'body', .3, 37.5, 3.45, 42.0, .05, 2.85, 'extgrey', T='roofdeck', dens=.6); box(S, 'body', .2, 37.4, 3.55, 42.12, 2.85, 3.05, 'fascia', T='roofdeck', dens=.5); flat(S, 'body', 'fascia', sbox(.2, 37.4, 3.55, 42.12).difference(sbox(.3, 37.5, 3.45, 42.0)), 2.85, False, .5)
     for k in range(7): bar(S, 'body', 'grille', (.5, 42.02, .5 + k * .3), (3.25, 42.02, .5 + k * .3), .03, .26)
     orect(S, .2, 37.4, 3.55, 42.1, -1, 3)
     # left boundary wall in front, right boundary wall with columns
@@ -751,7 +768,7 @@ def build():
     for r, H, m in (((-13, 1, -.12, 36), 13.6, 'maroon'), ((-15, 38.5, -4, 41.2), 3.2, 'extwhite'), ((24.5, 1, 39, 20), 6.4, 'ctx1'), ((25.6, 24, 40, 40), 4.2, 'ctx2'), ((-14, -26, 6, -6), 8, 'ctx2'), ((9, -24, 30, -7), 5.4, 'ctx1'),
                     ((-34, 62, -14, 76), 9, 'ctx1'), ((-10, 63, 8, 78), 6, 'ctx2'), ((12, 64, 28, 80), 11, 'ctx1'), ((33, 66, 54, 80), 7, 'ctx2'), ((-40, 5, -17, 38), 7, 'ctx2'), ((44, 5, 60, 38), 9, 'ctx1')):
         x0, y0, x1, y1 = r; box(S, 'ctx', x0, y0, x1, y1, -.1, H, m, T='roofdeck', dens=.14 if m != 'maroon' else .3)
-        if m.startswith('ctx'): box(S, 'ctx', x0 - .4, y0 - .4, x1 + .4, y1 + .4, H, H + .35, 'fascia', T='roofdeck', dens=.05)
+        if m.startswith('ctx'): box(S, 'ctx', x0 - .4, y0 - .4, x1 + .4, y1 + .4, H, H + .35, 'fascia', T='roofdeck', dens=.05); flat(S, 'ctx', 'fascia', sbox(x0 - .4, y0 - .4, x1 + .4, y1 + .4).difference(sbox(x0, y0, x1, y1)), H, False, .05)
     # ------------------------------------------------ BASEMENTS
     basements(rampL, rampR, plants)
     # walking sideways off the site is closed off by simple limits
@@ -782,8 +799,56 @@ def tube_light(lv, x, y, z, L=1.2, axis='x'):
     bar(lv, 'ceil', 'trim', a, b, .09, .05); bar(lv, 'ceil', 'lamp', (*a[:2], z - .035), (*b[:2], z - .035), .05, .02)
     lamps.append(dict(lv=lv, x=x, y=y, z=z - .06, power=42, kind='tube', size=L, axis=axis))
 
+foot_g = Polygon([(.2, .1), (xr(2.4), 2.4), (xr(12.5), 12.5), (9.8, 12.5), (9.8, 33.7), (.2, 33.7)])
 def basements(rampL, rampR, plants):
     y7 = 28.7; ST = sbox(8.1, 1.25, 11.0, 5.7)
+    # The main ramp passes the opening between grids 5 and 6; the side ramp turns off it, up to the basement 1 floor.
+    OY0, OY1, SX = 19.225, 23.175, 8.0; SIDE = sbox(3.95, OY0, SX, OY1)
+    PR = [(31.0, -1.62), (28.7, -1.86), (23.7, Z['B1']), (21.3, -2.55), (19.225, -3.0), (13.7, -4.8), (12.5, -5.13), (10.4, -5.3)]
+    def zr(y):
+        for (ya, za), (yb, zb) in zip(PR, PR[1:]):
+            if yb <= y <= ya: return za + (zb - za) * (ya - y) / (ya - yb)
+    def tri(lv, grp, mat, P, up=True, dens=1):
+        a, b, c = [[q[k] - P[0][k] for k in range(3)] for q in P]; n = [b[1] * c[2] - b[2] * c[1], b[2] * c[0] - b[0] * c[2], b[0] * c[1] - b[1] * c[0]]; q = math.sqrt(sum(v * v for v in n)) * (1 if (n[2] > 0) == up else -1); face(lv, grp, mat, P, tuple(v / q for v in n), dens)
+    def under_wall(x, n, lv, ya, yb, top, mat='concpaint', z0=None):
+        ys = [ya] + sorted(y for y, _ in PR if ya < y < yb) + [yb]
+        for a, b in zip(ys, ys[1:]): face(lv, 'body', mat, [(x, a, z0 if z0 is not None else zr(a) - .05), (x, b, z0 if z0 is not None else zr(b) - .05), (x, b, top(b)), (x, a, top(a))], (n, 0, 0), .8)
+    def ramps():
+        th = .3; ysd = [OY0, 21.3, OY1]; B1 = Z['B1']
+        for a, b in zip(ysd, ysd[1:]):
+            A, B, C, D = (3.95, a, zr(a)), (3.95, b, zr(b)), (SX, b, B1), (SX, a, B1); dn = lambda p: (p[0], p[1], p[2] - th)
+            for P in ((A, B, C), (A, C, D)): tri('B1', 'body', 'rampconc', P); tri('B2', 'ceil', 'conclight', [dn(p) for p in P], False, .7)
+        for i in range(8):                                   # ruled surface, walked in strips
+            ya, yb = OY0 + (OY1 - OY0) * i / 8, OY0 + (OY1 - OY0) * (i + 1) / 8; walk(sbox(3.9, ya - .02, SX + .02, yb + .02), 0, [3.95, 0, zr((ya + yb) / 2), SX, 0, B1])
+        for y, n in ((OY0, 1), (OY1, -1)):                   # kerbs either side, and the slab edge seen from below
+            face('B1', 'body', 'concrete', [(3.95, y, zr(y)), (SX, y, B1), (SX, y, B1 + .12), (3.95, y, B1 + .12)], (0, n, 0), .8)
+            box('B1', 'body', 4.1, y - .15 if n > 0 else y, SX, y if n > 0 else y + .15, B1, B1 + .12, 'concrete', **{'S' if n > 0 else 'N': None}, T='yellow' if False else 'concrete', dens=.7, solid=False)
+            y_ = y - .012 * n; face('B2', 'ceil', 'conclight', [(3.95, y_, zr(y) - th), (SX, y_, B1 - th), (3.95, y_, B1 - th)], (0, -n, 0), .6)
+            orect('B1', 4.0, min(y, y - .15 * n), SX, max(y, y - .15 * n), B1 - .2, B1 + 1)
+            for x in (4.6, 5.9, 7.2, 7.95): post('B1', 'body', 'yellow', (x, y - .075 * n), (1, 0), .07, .07, B1 + .1, B1 + .95)
+            bar('B1', 'body', 'yellow', (4.35, y - .075 * n, B1 + .93), (7.98, y - .075 * n, B1 + .93), .05, .05)
+        # ramp from the street end down to basement 1
+        L, Rr = [(.25, 31.0), (.2, 28.7), (.2, 23.7)], [(4.0, 30.0), (3.95, 28.7), (3.95, 23.7)]; H = [-1.62, zr(28.7), B1]
+        for i in range(2):
+            a, b, c, d = (*L[i], H[i]), (*L[i + 1], H[i + 1]), (*Rr[i + 1], H[i + 1]), (*Rr[i], H[i])
+            for P in ((a, b, c), (a, c, d)): tri('B1', 'body', 'rampconc', P)
+        walk([(.2, 28.68), (3.98, 28.68), (4.03, 30.02), (.22, 31.03)], 0, [0, 30.5, -1.62, 0, 28.7, zr(28.7)]); walk(sbox(.2, 23.68, 3.98, 28.72), 0, [0, 28.7, zr(28.7), 0, 23.7, B1])
+        # wall on the inner side of the ramp, full height
+        for a, b in ((OY1, y7 + .1), (13.7, OY0)):
+            under_wall(3.95, -1, 'B1', a, b, lambda y: 1.2); solids.append((sbox(3.96, a, 4.09, b), -2.6, 1.2, 'body')); orect('B1', 3.95, a, 4.1, b, min(zr(a), zr(b)), 1.2)
+            if a < 20: face('B1', 'body', 'concpaint', [(4.1, a, B1), (4.1, b, B1), (4.1, b, 1.2), (4.1, a, 1.2)], (1, 0, 0))
+            else: face('B1', 'body', 'concpaint', [(4.1, a, B1), (4.1, 23.8, B1), (4.1, 23.8, 1.2), (4.1, a, 1.2)], (1, 0, 0))
+        face('B1', 'body', 'concpaint', [(3.95, OY1, zr(OY1)), (4.1, OY1, B1), (4.1, OY1, 1.2), (3.95, OY1, 1.2)], (0, -1, 0)); face('B1', 'body', 'concpaint', [(3.95, OY0, zr(OY0)), (4.1, OY0, B1), (4.1, OY0, 1.2), (3.95, OY0, 1.2)], (0, 1, 0))
+        orect('B1', 3.96, 28.6, 4.3, 30.2, -2.4, 1.2)
+        # between ramp wall and cashier office
+        wallbox('B1', 4.1, 23.7, 4.4, 23.95, B1, 1.2, 'concpaint')
+        # ticket dispenser and exit terminal on an island at the top of the side ramp
+        for y, m in ((20.1, 'frame'), (22.2, 'frame')):
+            vbox('B1', 'body', m, 8.15, y - .16, B1, 8.5, y + .16, B1 + 1.25); vbox('B1', 'body', 'yellow', 8.14, y - .17, B1 + .95, 8.51, y + .17, B1 + 1.02); orect('B1', 8.15, y - .16, 8.5, y + .16, B1, B1 + 1.3)
+        labels.append(dict(lv='B1', text='TICKET', x=8.52, y=22.2, z=B1 + 1.14, ry=90, h=.062, c='#fff')); labels.append(dict(lv='B1', text='EXIT', x=8.52, y=20.1, z=B1 + 1.14, ry=90, h=.062, c='#fff'))
+        labels.append(dict(lv='B1', text='BASEMENT 1', x=3.945, y=21.2, z=.75, ry=-90, h=.24)) if False else None
+        face('B1', 'ceil', 'fascia', [(3.94, OY0, .45), (3.94, OY1, .45), (3.94, OY1, 1.2), (3.94, OY0, 1.2)], (-1, 0, 0)); face('B1', 'ceil', 'fascia', [(4.1, OY0, .45), (4.1, OY1, .45), (4.1, OY1, 1.2), (4.1, OY0, 1.2)], (1, 0, 0)); flat('B1', 'ceil', 'fascia', sbox(3.94, OY0, 4.1, OY1), .45, False)
+        labels.append(dict(lv='B1', text='BASEMENT 1 PARKING', x=3.93, y=21.2, z=.82, ry=-90, h=.24)); labels.append(dict(lv='B1', text='EXIT TO STREET', x=4.11, y=21.2, z=.82, ry=90, h=.24))
     # stair between the basements
     def bstair():
         z0, z1 = Z['B2'], Z['B1']; H = z1 - z0; n = 18; r = H / n; tr = (5.7 - 2.4) / 9; zl = z0 + 9 * r
@@ -795,17 +860,18 @@ def basements(rampL, rampR, plants):
             ye = ys + d * 3.3; ze = zs + 9 * r; q = math.hypot(r, tr)
             face('B2', 'body', 'concrete', [(x0, ys, zs - .15), (x1, ys, zs - .15), (x1, ye, ze - .3), (x0, ye, ze - .3)], (0, d * r / q, -tr / q), .6)
             for x, nx in ((x0, -1), (x1, 1)): face('B2', 'body', 'concrete', [(x, ys, zs - .15), (x, ye, ze - .3), (x, ye, ze), (x, ys, zs + r)], (nx, 0, 0), .5)
-            walk(sbox(x0, min(ys, ye) - .02, x1, max(ys, ye) + .02), 0, [0, ys, zs, 0, ye, ze])
+            walk(sbox(x0 - .07, min(ys, ye) - .02, x1 + .07, max(ys, ye) + .02), 0, [0, ys, zs, 0, ye, ze])
         flat('B2', 'body', 'concrete', sbox(8.1, 1.3, 11.0, 2.4), zl); flat('B2', 'body', 'concrete', sbox(8.1, 1.3, 11.0, 2.4), zl - .18, False, .6); walk(sbox(8.1, 1.25, 11, 2.42), zl)
         prism('B2', 'body', [(9.47, 2.4), (9.58, 2.4), (9.58, 5.6), (9.47, 5.6)], z0, z1 - .3, 'concrete', top='concrete'); orect('B2', 9.47, 2.4, 9.58, 5.6, z0, z1 + 1)
         railing('B1', [(8.15, 5.66), (9.5, 5.66)], z1); railing('B1', [(9.53, 5.66), (9.53, 2.4)], z1, obs=False)
-    bstair()
+    bstair(); ramps()
+    orect('B2', 8.1, 1.25, 11.0, 2.4, Z['B2'], Z['B2'] + 1.1); orect('B2', 9.6, 2.4, 11.0, 4.4, Z['B2'], Z['B2'] + 1.1); orect('B2', 8.1, 2.4, 9.5, 4.6, Z['B2'], Z['B2'] + .8)      # no crawling under the stair
     for lv in ('B1', 'B2'):
-        z = Z[lv]; ceil = {'B1': 1.2, 'B2': Z['B1'] - .3}[lv]
+        z = Z[lv]; cz = {'B1': 1.2, 'B2': Z['B1'] - .3}[lv]
         full = Polygon([(.2, .2 + yr(.2)), (xr(2.4), 2.4), (xr(y7), y7 - .2), (.2, y7 - .2)])
-        RH = sbox(.2, 13.7, 3.95, 23.7)
+        RH = sbox(.2, 13.7, 3.95, y7)
         fl = full
-        if lv == 'B1': fl = full.difference(unary_union([ST, RH])); fl = unary_union([fl, sbox(.2, y7 - .25, 4.0, 31.0)])
+        if lv == 'B1': fl = full.difference(unary_union([ST, RH, SIDE]))
         else: fl = full.difference(Polygon([(.2, 5.8), (4.0, 5.8), (7.5, 5.8), (7.5, 5.8), (4.0, 10.45), (4.0, y7), (.2, y7)]).buffer(0).union(sbox(.2, 6.2, 4.05, y7)).union(sbox(4.0, 6.2, 7.5, 10.3)))
         # rooms
         rooms = []
@@ -814,22 +880,22 @@ def basements(rampL, rampR, plants):
             flat(lv, 'ceil', 'ceiling', p, z + 2.8, False, .6)
         if lv == 'B1':
             room('Admin office', [(.2, 2.05), (7.7, 2.05), (7.7, 5.4), (4.45, 5.4), (4.45, 5.7), (.2, 5.7)])
-            wallbox(lv, .2, 1.95, 7.85, 2.05, z, z + 2.8, 'paint', N='concrete'); wallbox(lv, 7.7, 1.2, 7.85, 5.6, z, z + 3.3, 'paint', E='concrete')
-            wallbox(lv, .2, 5.7, 4.0, 5.85, z, z + 2.8, 'paint', S='concpaint'); wallbox(lv, 4.45, 5.4, 5.05, 5.5, z, z + 2.8, 'paint', S='concpaint'); wallbox(lv, 6.85, 5.4, 7.7, 5.5, z, z + 2.8, 'paint', S='concpaint')
-            box(lv, 'body', 5.05, 5.4, 6.85, 5.5, z + 2.12, z + 2.8, 'paint', S='concpaint', T='cap', B='paint'); doors.append(dict(kind='glass', lv=lv, a=[5.05, 5.45], b=[6.85, 5.45], z=z, h=2.1))
-            wallbox(lv, 11.0, 1.35, 11.15, 5.75, z, z + 3.3, 'concpaint')
-            room('Toilet', [(17.55, 4.0), (xr(4.0), 4.0), (xr(5.5), 5.5), (17.55, 5.5)], floor='wctile'); wallbox(lv, 17.45, 2.4, 17.55, 4.2, z, z + 2.8, 'concpaint', E='wcwall'); wallbox(lv, 17.45, 5.05, 17.55, 5.6, z, z + 2.8, 'concpaint', E='wcwall')
-            box(lv, 'body', 17.45, 4.2, 17.55, 5.05, z + 2.12, z + 2.8, 'concpaint', T='cap', B='paint'); leaf(lv, (17.5, 4.2), (17.5, 5.05), z)
-            wallbox(lv, 17.55, 3.9, xr(3.9), 4.0, z, z + 2.8, 'wcwall'); wallbox(lv, 17.55, 5.5, xr(5.5), 5.6, z, z + 2.8, 'wcwall')
+            wallbox(lv, .2, 1.95, 7.85, 2.05, z, cz, 'paint', N='concrete'); wallbox(lv, 7.7, 1.2, 7.85, 5.6, z, cz, 'paint', E='concrete')
+            wallbox(lv, .2, 5.7, 4.0, 5.85, z, cz, 'paint', S='concpaint'); wallbox(lv, 4.45, 5.4, 5.05, 5.5, z, cz, 'paint', S='concpaint'); wallbox(lv, 6.85, 5.4, 7.7, 5.5, z, cz, 'paint', S='concpaint')
+            box(lv, 'body', 5.05, 5.4, 6.85, 5.5, z + 2.12, cz, 'paint', S='concpaint', T='cap', B='paint'); doors.append(dict(kind='glass', lv=lv, a=[5.05, 5.45], b=[6.85, 5.45], z=z, h=2.1))
+            wallbox(lv, 11.0, 1.35, 11.15, 5.75, z, cz, 'concpaint')
+            room('Toilet', [(17.55, 4.0), (xr(4.0), 4.0), (xr(5.5), 5.5), (17.55, 5.5)], floor='wctile'); wallbox(lv, 17.45, 2.4, 17.55, 4.2, z, cz, 'concpaint', E='wcwall'); wallbox(lv, 17.45, 5.05, 17.55, 5.6, z, cz, 'concpaint', E='wcwall')
+            box(lv, 'body', 17.45, 4.2, 17.55, 5.05, z + 2.12, cz, 'concpaint', T='cap', B='paint'); leaf(lv, (17.5, 4.2), (17.5, 5.05), z)
+            wallbox(lv, 17.55, 3.9, xr(3.9), 4.0, z, cz, 'wcwall'); wallbox(lv, 17.55, 5.5, xr(5.5), 5.6, z, cz, 'wcwall')
             wc(lv, xr(4.45) - .02, 4.4, z + .012, math.pi); urinal(lv, xr(5.1) - .02, 5.1, z + .012, math.pi)
             room('Electrical room', [(17.55, 5.6), (xr(5.6), 5.6), (xr(10.4), 10.4), (17.55, 10.4)], floor='concfloor')
-            wallbox(lv, 17.45, 5.6, 17.55, 7.6, z, z + 2.8, 'concpaint'); wallbox(lv, 17.45, 8.5, 17.55, 10.5, z, z + 2.8, 'concpaint'); box(lv, 'body', 17.45, 7.6, 17.55, 8.5, z + 2.12, z + 2.8, 'concpaint', T='cap', B='paint'); leaf(lv, (17.5, 8.5), (17.5, 7.6), z)
-            wallbox(lv, 17.45, 10.4, xr(10.4), 10.5, z, z + 2.8, 'concpaint')
+            wallbox(lv, 17.45, 5.6, 17.55, 7.6, z, cz, 'concpaint'); wallbox(lv, 17.45, 8.5, 17.55, 10.5, z, cz, 'concpaint'); box(lv, 'body', 17.45, 7.6, 17.55, 8.5, z + 2.12, cz, 'concpaint', T='cap', B='paint'); leaf(lv, (17.5, 8.5), (17.5, 7.6), z)
+            wallbox(lv, 17.45, 10.4, xr(10.4), 10.5, z, cz, 'concpaint')
             for k in range(3): vbox(lv, 'body', 'steel', xr(6.5) - .42, 6.0 + k * .75, z + .02, xr(6.5) - .02, 6.7 + k * .75, z + 1.95)
             core_walls('B1'); core_stair('B1', Z['B1'], Z['G'])
             box(lv, 'body', 1.4, 12.17, 4.4, 13.55, z, z + .9, 'paint', E='paint', dens=.5) if False else None
-            wallbox(lv, 4.3, 12.17, 4.4, 13.55, z, z + 1.6, 'concpaint')
-            wallbox(lv, 3.95, 13.7, 4.1, 23.2, z, z + 3.6, 'concpaint'); railing(lv, [(.25, 13.78), (3.95, 13.78)], z)
+            wallbox(lv, 4.3, 12.17, 4.4, 13.55, z, 1.14, 'concpaint')
+            railing(lv, [(.25, 13.78), (3.95, 13.78)], z)
             bay_row(lv, 8.0, 10.3, 1.0, 7, 1.0, z, 5); bay_col(lv, 10.05, 12.55, 9.0, 10, 1.0, z, 12); bay_col(lv, 12.55, 15.05, 9.0, 8, 1.25, z, 22) if False else bay_col(lv, 12.55, 15.05, 9.0, 1, 1.35, z, 22)
             bay_col(lv, 12.55, 15.05, 10.6, 7, 1.0, z, 23); bay_col(lv, 17.05, 19.55, 10.6, 9, 1.0, z, 30); bay_row(lv, 3.0, 5.6, 11.75, 1, 1.1, z, 39); bay_row(lv, 3.0, 5.6, 12.85, 1, 1.35, z, 40); bay_row(lv, 3.0, 5.6, 14.2, 3, .97, z, 41)
             for x in (10.95, 14.25, 16.75, 19.2): line(lv, (x, 23.55), (x, 28.45), z)
@@ -839,43 +905,52 @@ def basements(rampL, rampR, plants):
             for x, y, a in ((1.5, 9.15, 1.57), (3.5, 9.15, 1.57), (4.5, 9.15, 1.57), (6.5, 9.15, 1.57), (11.3, 10.5, 0), (11.3, 13.5, 0), (13.8, 13.1, 3.14), (13.8, 16.1, 3.14), (18.3, 13.1, 3.14), (18.3, 14.1, 3.14), (18.3, 17.1, 3.14)): bikes.append([x, y, z, a, len(bikes)])
         else:
             room('Admin office', [(.2, 2.0), (7.7, 2.0), (7.7, 4.6), (4.45, 4.6), (2.7, 4.6), (.2, 4.6)])
-            wallbox(lv, .2, 1.9, 7.85, 2.0, z, z + 2.8, 'paint', N='concrete'); wallbox(lv, 7.7, 1.2, 7.85, 5.6, z, z + 2.9, 'paint', E='concrete')
-            wallbox(lv, .2, 4.6, 5.05, 4.7, z, z + 2.8, 'paint', S='concpaint'); wallbox(lv, 6.85, 4.6, 7.7, 4.7, z, z + 2.8, 'paint', S='concpaint'); box(lv, 'body', 5.05, 4.6, 6.85, 4.7, z + 2.12, z + 2.8, 'paint', S='concpaint', T='cap', B='paint')
-            doors.append(dict(kind='glass', lv=lv, a=[5.05, 4.65], b=[6.85, 4.65], z=z, h=2.1)); wallbox(lv, .2, 5.7, 4.2, 5.85, z, z + 2.9, 'concpaint'); wallbox(lv, 4.2, 4.7, 4.35, 5.85, z, z + 2.9, 'concpaint')
-            wallbox(lv, 11.0, 1.35, 11.15, 5.7, z, z + 2.9, 'concpaint')
+            wallbox(lv, .2, 1.9, 7.85, 2.0, z, cz, 'paint', N='concrete'); wallbox(lv, 7.7, 1.2, 7.85, 5.6, z, cz, 'paint', E='concrete')
+            wallbox(lv, .2, 4.6, 5.05, 4.7, z, cz, 'paint', S='concpaint'); wallbox(lv, 6.85, 4.6, 7.7, 4.7, z, cz, 'paint', S='concpaint'); box(lv, 'body', 5.05, 4.6, 6.85, 4.7, z + 2.12, cz, 'paint', S='concpaint', T='cap', B='paint')
+            doors.append(dict(kind='glass', lv=lv, a=[5.05, 4.65], b=[6.85, 4.65], z=z, h=2.1)); wallbox(lv, .2, 5.7, 4.2, 5.85, z, cz, 'concpaint'); wallbox(lv, 4.2, 4.7, 4.35, 5.85, z, cz, 'concpaint')
+            wallbox(lv, 11.0, 1.35, 11.15, 5.7, z, cz, 'concpaint')
             room('Maintenance', [(11.15, 2.35), (xr(2.4), 2.45), (xr(5.5), 5.5), (11.15, 5.5)], floor='concfloor')
-            wallbox(lv, 11.15, 5.5, 11.5, 5.6, z, z + 2.8, 'concpaint'); wallbox(lv, 13.3, 5.5, xr(5.5), 5.6, z, z + 2.8, 'concpaint'); box(lv, 'body', 11.5, 5.5, 13.3, 5.6, z + 2.12, z + 2.8, 'concpaint', T='cap', B='paint'); doors.append(dict(kind='wood2', lv=lv, a=[11.5, 5.55], b=[13.3, 5.55], z=z, h=2.1))
+            wallbox(lv, 11.15, 5.5, 11.5, 5.6, z, cz, 'concpaint'); wallbox(lv, 13.3, 5.5, xr(5.5), 5.6, z, cz, 'concpaint'); box(lv, 'body', 11.5, 5.5, 13.3, 5.6, z + 2.12, cz, 'concpaint', T='cap', B='paint'); doors.append(dict(kind='wood2', lv=lv, a=[11.5, 5.55], b=[13.3, 5.55], z=z, h=2.1))
             for nm, y0, y1, d0 in (('Generator / electrical room', 5.6, 10.45, 7.7), ('Fire protection room', 10.55, 13.75, 11.7)):
-                room(nm, [(14.25, y0), (xr(y0), y0), (xr(y1), y1), (14.25, y1)], floor='concfloor'); wallbox(lv, 14.1, y0, 14.25, d0, z, z + 2.8, 'concpaint'); wallbox(lv, 14.1, d0 + .9, 14.25, y1, z, z + 2.8, 'concpaint')
-                box(lv, 'body', 14.1, d0, 14.25, d0 + .9, z + 2.12, z + 2.8, 'concpaint', T='cap', B='paint'); leaf(lv, (14.17, d0), (14.17, d0 + .9), z); wallbox(lv, 14.1, y1, xr(y1), y1 + .1, z, z + 2.8, 'concpaint')
+                room(nm, [(14.25, y0), (xr(y0), y0), (xr(y1), y1), (14.25, y1)], floor='concfloor'); wallbox(lv, 14.1, y0, 14.25, d0, z, cz, 'concpaint'); wallbox(lv, 14.1, d0 + .9, 14.25, y1, z, cz, 'concpaint')
+                box(lv, 'body', 14.1, d0, 14.25, d0 + .9, z + 2.12, cz, 'concpaint', T='cap', B='paint'); leaf(lv, (14.17, d0), (14.17, d0 + .9), z); wallbox(lv, 14.1, y1, xr(y1), y1 + .1, z, cz, 'concpaint')
             vbox(lv, 'body', 'yellow', 16.2, 6.9, z + .15, 18.6, 8.2, z + 1.55); vbox(lv, 'body', 'dark', 16.1, 6.85, z, 18.7, 8.25, z + .15); orect(lv, 16.1, 6.85, 18.7, 8.25, z, z + 1.6)
             for x in (16.4, 18.0): lathe(lv, 'body', 'red', (x, 12.2, z), [(.5, 0), (.5, 1.7), (.4, 1.9), (.001, 1.95)], 24); orect(lv, x - .5, 11.7, x + .5, 12.7, z, z + 2)
             # ramp from basement 1, turning at the bottom
-            pr = [(23.7, Z['B1']), (12.5, -5.15), (10.4, -5.3)]
+            pr = PR[2:]
             for (ya, za), (yb, zb) in zip(pr, pr[1:]):
                 q = math.hypot(ya - yb, za - zb); face(lv, 'body', 'rampconc', [(.2, ya, za), (3.95, ya, za), (3.95, yb, zb), (.2, yb, zb)], (0, -(za - zb) / q, (ya - yb) / q)); walk(sbox(.2, yb, 3.98, ya + .02), 0, [0, ya, za, 0, yb, zb])
             face(lv, 'body', 'rampconc', [(.2, 10.4, -5.3), (4.05, 10.4, -5.3), (4.05, 5.85, -5.3), (.2, 5.85, -5.3)], (0, 0, 1)); walk(sbox(.2, 5.85, 4.07, 10.42), -5.3)
             q = math.hypot(3.45, .3); face(lv, 'body', 'rampconc', [(4.05, 5.85, -5.3), (7.5, 5.85, -5.6), (7.5, 10.4, -5.6), (4.05, 10.4, -5.3)], (.3 / q, 0, 3.45 / q)); walk(sbox(4.05, 5.85, 7.52, 10.42), 0, [4.05, 0, -5.3, 7.5, 0, -5.6])
             flat(lv, 'body', 'concfloor', sbox(4.45, 4.7, 7.7, 5.86), z); walk(sbox(4.35, 4.6, 7.7, 5.9), z)
-            wallbox(lv, 3.95, 10.4, 4.1, y7 - .2, z, z + 2.9, 'concpaint'); wallbox(lv, 4.1, 10.3, 7.55, 10.45, z, z + 2.9, 'concpaint')
+            
+            face(lv, 'body', 'concpaint', [(3.95, 10.4, -5.5), (3.95, 13.7, -5.5), (3.95, 13.7, -2.4), (3.95, 10.4, -2.4)], (-1, 0, 0)); prism(lv, 'body', [(3.95, 10.4), (4.1, 10.4), (4.1, 10.41), (3.95, 10.41)], z, cz, 'concpaint', {1: None, 2: None, 3: None}, solid=False)
+            for a, b, tp in ((10.3, OY0, None), (OY0, OY1, 1), (OY1, y7 - .2, None)): under_wall(4.1, 1, lv, a, b, (lambda y: min(cz, zr(y) - .2)) if tp else (lambda y: cz), z0=z)
+            solids.append((sbox(3.96, 10.4, 4.09, y7 - .2), z, -3.4, 'body')); orect(lv, 3.95, 10.4, 4.1, y7 - .2, z, -3.35); orect(lv, 3.95, 10.4, 4.1, OY0, z, cz)
+            wallbox(lv, 4.1, 10.3, 7.55, 10.45, z, cz, 'concpaint')
             bay_col(lv, 5.0, 7.9, 10.9, 10, 1.22, z, 1); bay_col(lv, 11.2, 13.2, 6.3, 8, 1.0, z, 11); bay_col(lv, 11.8, 13.8, 16.2, 8, 1.0, z, 19); bay_col(lv, 13.8, 15.8, 16.2, 8, 1.0, z, 27); bay_col(lv, 17.8, 19.8, 15.3, 9, 1.0, z, 35, 1, .0705); bay_row(lv, 26.0, 28.3, 8.7, 12, 1.0, z, 55, -1)
             for x, y, a in ((6.5, 12.7, 0), (6.5, 15.2, 0), (6.5, 18.8, 0), (12.2, 7.8, 0), (12.2, 10.8, 0), (12.7, 17.7, 0), (12.7, 20.7, 0), (14.9, 18.7, 3.14), (14.9, 21.7, 3.14), (18.9, 17.8, 3.14), (19.1, 20.8, 3.14), (10.2, 27.1, 1.57), (13.2, 27.1, 1.57), (15.2, 27.1, 1.57), (18.2, 27.1, 1.57)): bikes.append([x, y, z, a, len(bikes)])
         # cashier office
-        room('Cashier office', [(4.45, 23.95), (7.7, 23.95), (7.7, y7 - .2), (4.45, y7 - .2)]); wallbox(lv, 4.35, 23.8, 7.85, 23.95, z, z + 2.8, 'paint', N='concpaint'); wallbox(lv, 4.35, 23.95, 4.45, y7 - .2, z, z + 2.8, 'paint', W='concpaint')
-        wallbox(lv, 7.7, 23.95, 7.85, 24.2, z, z + 2.8, 'paint', E='concpaint'); wallbox(lv, 7.7, 25.3, 7.85, 25.75, z, z + 2.8, 'paint', E='concpaint'); wallbox(lv, 7.7, 26.6, 7.85, y7 - .2, z, z + 2.8, 'paint', E='concpaint')
-        wallbox(lv, 7.7, 24.2, 7.85, 25.3, z, z + 1.0, 'paint', E='concpaint'); box(lv, 'body', 7.7, 24.2, 7.85, 26.6, z + 2.12, z + 2.8, 'paint', E='concpaint', T='cap', B='paint'); pane(lv, 'body', (7.78, 24.2), (7.78, 25.3), z + 1.0, z + 2.12); leaf(lv, (7.775, 25.75), (7.775, 26.6), z)
+        room('Cashier office', [(4.45, 23.95), (7.7, 23.95), (7.7, y7 - .2), (4.45, y7 - .2)]); wallbox(lv, 4.35, 23.8, 7.85, 23.95, z, cz, 'paint', N='concpaint'); wallbox(lv, 4.35, 23.95, 4.47, y7 - .2, z, cz, 'paint', W='concpaint')
+        wallbox(lv, 7.7, 23.95, 7.85, 24.2, z, cz, 'paint', E='concpaint'); wallbox(lv, 7.7, 25.3, 7.85, 25.75, z, cz, 'paint', E='concpaint'); wallbox(lv, 7.7, 26.6, 7.85, y7 - .2, z, cz, 'paint', E='concpaint')
+        wallbox(lv, 7.7, 24.2, 7.85, 25.3, z, z + 1.0, 'paint', E='concpaint'); [box(lv, 'body', 7.7, ya_, 7.85, yb_, z + 2.12, cz, 'paint', E='concpaint', T='cap', B='paint') for ya_, yb_ in ((24.2, 25.3), (25.75, 26.6))]; pane(lv, 'body', (7.78, 24.2), (7.78, 25.3), z + 1.0, z + 2.12); leaf(lv, (7.775, 25.75), (7.775, 26.6), z)
         labels.append(dict(lv=lv, text='CASHIER', x=7.856, y=24.75, z=z + 2.4, ry=90, h=.18, c='#f4efe4'))
         # parking floor and ceilings
         used = unary_union([p for _, p in rooms]); pk = fl.difference(used.buffer(.02)).difference(sbox(.2, 0, 7.75, 1.95 if lv == 'B1' else 1.9))
-        flat(lv, 'body', 'concfloor', pk, z); walk(full if lv == 'B2' else unary_union([full.difference(unary_union([ST, RH, HOLE])), sbox(.2, y7 - .25, 4.1, 31.1), HOLE]), z) if lv == 'B1' else walk(fl.union(used), z)
+        flat(lv, 'body', 'concfloor', pk, z); walk(full if lv == 'B2' else unary_union([full.difference(unary_union([ST, RH, HOLE, SIDE])), HOLE]), z) if lv == 'B1' else walk(fl.union(used), z)
         cz = 1.2 if lv == 'B1' else Z['B1'] - .3; bldg = Polygon([(.2, 0.3), (xr(2.4), 2.4), (xr(12.5), 12.5), (9.8, 12.5), (9.8, y7), (.2, y7)])
         if lv == 'B1':
             flat(lv, 'ceil', 'conclight', bldg.difference(HOLE).difference(used), cz, False, .7); court = Polygon([(9.8, 12.5), (xr(12.5), 12.5), (xr(y7), y7), (9.8, y7)]); flat(lv, 'ceil', 'conclight', court, .6, False, .7)
-            face(lv, 'ceil', 'conclight', [(9.8, 12.5, .6), (9.8, y7, .6), (9.8, y7, 1.2), (9.8, 12.5, 1.2)], (1, 0, 0), .5); face(lv, 'ceil', 'conclight', [(9.8, 12.5, .6), (xr(12.5), 12.5, .6), (xr(12.5), 12.5, 1.2), (9.8, 12.5, 1.2)], (0, -1, 0), .5)
-            flat(lv, 'ceil', 'conclight', sbox(.2, y7, 8.0, 33.7), 1.2, False, .6); solids.append((sbox(0, 0, 9.8, 33.7).difference(HOLE), 1.2, 1.48, 'body')); solids.append((court, .6, .88, 'body'))
-        else: flat(lv, 'ceil', 'conclight', full.difference(unary_union([ST, RH, used])), cz, False, .7); solids.append((full.difference(unary_union([ST, RH])), Z['B1'] - .3, Z['B1'] - .02, 'body'))
+            face(lv, 'ceil', 'conclight', [(9.8, 12.5, .6), (9.8, y7, .6), (9.8, y7, 1.2), (9.8, 12.5, 1.2)], (-1, 0, 0), .5); face(lv, 'ceil', 'conclight', [(9.8, 12.5, .6), (xr(12.5), 12.5, .6), (xr(12.5), 12.5, 1.2), (9.8, 12.5, 1.2)], (0, -1, 0), .5)
+            flat(lv, 'ceil', 'conclight', sbox(.2, y7, 8.0, 33.7), 1.2, False, .6); solids.append((sbox(0, 0, 9.8, 33.7).difference(HOLE), 1.23, 1.46, 'body')); flat(lv, 'ceil', 'conclight', sbox(.2, 0, 9.8, 33.7).difference(HOLE.buffer(.004, join_style=2)), 1.215, False, .3); flat('G', 'body', 'concfloor', foot_g.difference(HOLE.buffer(.004, join_style=2)), 1.465, True, .3); solids.append((court, .63, .85, 'body'))
+        else: flat(lv, 'ceil', 'conclight', full.difference(unary_union([ST, RH, used, SIDE])), cz, False, .7); sl = full.difference(unary_union([ST, RH, SIDE])); solids.append((sl, Z['B1'] - .27, Z['B1'] - .04, 'body')); flat('B2', 'ceil', 'conclight', sl, Z['B1'] - .285, False, .3); flat('B1', 'body', 'concfloor', sl, Z['B1'] - .035, True, .3)
+        if lv == 'B2':
+            t0, t1 = Z['B1'] - .3, Z['B1']
+            face(lv, 'ceil', 'concrete', [(8.1, 5.7, t0), (11.0, 5.7, t0), (11.0, 5.7, t1), (8.1, 5.7, t1)], (0, -1, 0)); face(lv, 'ceil', 'concrete', [(8.1, 1.25, t0), (8.1, 5.7, t0), (8.1, 5.7, t1), (8.1, 1.25, t1)], (1, 0, 0)); face(lv, 'ceil', 'concrete', [(11.0, 1.25, t0), (11.0, 5.7, t0), (11.0, 5.7, t1), (11.0, 1.25, t1)], (-1, 0, 0))
+            face(lv, 'ceil', 'concrete', [(.2, 13.7, t0), (3.95, 13.7, t0), (3.95, 13.7, t1), (.2, 13.7, t1)], (0, 1, 0))
+            rearwall(lv, 8.0, 11.1, t0, t1, 'concrete', .7, False, False)
         # retaining walls
-        awall(lv, .3, 10.475 if lv == 'B1' else y7, z - (0 if lv == 'B1' else 0), cz, 'concrete', .8)
+        awall(lv, .2, 10.475 if lv == 'B1' else y7, z, cz if lv == 'B1' else Z['B1'], 'concrete', .8)
         if lv == 'B1': awall(lv, 13.7, 33.7, z, 1.2, 'concrete', .8)
         rwall(lv, 2.4, y7, z, cz, 'concrete', .8); rearwall(lv, .2, xr(2.4), z, cz, 'concrete', .7, False)
         xs = 4.15 if lv == 'B1' else .2
@@ -895,8 +970,8 @@ def basements(rampL, rampR, plants):
                 for s in (.225,): lathe(lv, 'body', 'yellow', (x, y, z + .5), [(.3195, 0), (.3195, .5)], 4, ang=math.pi / 4)
         for y in (5.7, 10.475, 13.7, 18.7, 23.7):
             hz = zt if (lv == 'B2' or y < 12.5) else .6
-            if lv == 'B1' and y > 12: box(lv, 'ceil', 4.0, y - .15, 9.8, y + .15, 1.2 - .4, 1.2, 'conclight', B='conclight', E=None, W=None, dens=.5, solid=False)
-            box(lv, 'ceil', 9.8 if y > 12.5 or lv == 'B1' else (11.15 if y < 6 else 7.6), y - .15, xr(y), y + .15, hz - .35, hz, 'conclight', B='conclight', E=None, W=None, dens=.5, solid=False)
+            if lv == 'B1' and y > 12: box(lv, 'ceil', 4.0, y - .15, 9.8, y + .15, 1.2 - .4, 1.2, 'conclight', B='conclight', W=None, dens=.5, solid=False)
+            box(lv, 'ceil', 9.8 if y > 12.5 or lv == 'B1' else (11.15 if y < 6 else 7.6), y - .15, xr(y), y + .15, hz - .35, hz, 'conclight', B='conclight', E=None, dens=.5, solid=False)
         hz = zt if lv == 'B2' else .6
         box(lv, 'ceil', 13.85, 5.7, 14.15, y7 - .2, hz - .35, hz, 'conclight', B='conclight', N=None, S=None, dens=.5, solid=False)
         # exposed services
@@ -911,7 +986,7 @@ def basements(rampL, rampR, plants):
             if lv == 'B1' or y < 24: tube_light(lv, 2.1, y, (1.2 if lv == 'B1' else min(-2.75, 0)) - .1 if lv == 'B1' or y < 13.6 else -2.5 + 0) if lv == 'B1' else None
         for nm, p in rooms: zones.append(dict(lv=lv, name=nm, poly=[[round(a, 2), round(b, 2)] for a, b in p.exterior.coords[:-1]], area=round(p.area, 1)))
     # openings in the ground slab seen from below, ramp opening front edge
-    face('B1', 'body', 'concrete', [(4.15, 28.6, .9), (4.15, 30.2, .9), (4.15, 30.2, 1.2), (4.15, 28.6, 1.2)], (-1, 0, 0), .5)
+    face('B1', 'body', 'concrete', [(3.95, 28.7, -1.95), (4.0, 30.03, -1.8), (4.0, 30.03, 1.2), (3.95, 28.7, 1.2)], (-1, 0, 0), .8)
 
 if __name__ == '__main__':
     import json

@@ -70,12 +70,12 @@ export class Space {
     for (const p of this.people) (by['people/p' + p.m] ||= []).push({ x: p.x, y: p.y, r: p.f, h: p.sit ? p.h : 0 });
     for (const k in by) by[k].person = k.startsWith('people'); const L = await Promise.all(Object.entries(by).map(async ([f, at]) => [await model(f + '.glb'), at])); if (token !== this.token) return; this.clearMeshes();
     const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), Y = new THREE.Vector3(0, 1, 0), P = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
-    for (const [parts, at] of L) for (const { geometry, material } of parts) { const m = new THREE.InstancedMesh(geometry, e.dynMaterial(material, probe, at.person ? 2.1 : 1.5), at.length); at.forEach((a, i) => m.setMatrixAt(i, M.compose(P.set(a.x, z + a.h + .002, a.y), Q.setFromAxisAngle(Y, a.r), one))); m.frustumCulled = false; this.root.add(m); }
+    for (const [parts, at] of L) for (const { geometry, material } of parts) { const m = new THREE.InstancedMesh(geometry, e.dynMaterial(material, probe, at.person ? 2.1 : 1.5), at.length); m.castShadow = m.receiveShadow = true; e.shadowDirty = true; at.forEach((a, i) => m.setMatrixAt(i, M.compose(P.set(a.x, z + a.h + .002, a.y), Q.setFromAxisAngle(Y, a.r), one))); m.frustumCulled = false; this.root.add(m); }
     const sh = [...this.items.filter(i => !i.air).map(i => [i.x, i.y, -i.r, i.w * 1.28 + .12, i.d * 1.28 + .12]), ...this.people.map(p => p.sit ? [p.x, p.y, p.f, .6, .8] : [p.x, p.y, p.f, .78, .62])];
     if (sh.length) { const g = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), m = new THREE.InstancedMesh(g, new THREE.MeshBasicMaterial({ map: blobTexture(), transparent: true, opacity: .5, color: 0x0a0806, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), sh.length); sh.forEach((a, i) => m.setMatrixAt(i, M.compose(P.set(a[0], z + .006, a[1]), Q.setFromAxisAngle(Y, a[2]), new THREE.Vector3(a[3], 1, a[4])))); m.frustumCulled = false; m.renderOrder = 1; this.root.add(m); }
     // walkers cannot pass through furniture
     this.blocks = this.items.filter(i => !i.air).map(i => { const c = Math.cos(i.r), s = Math.sin(i.r), p = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => { const u = a * i.w / 2 * .92, v = b * i.d / 2 * .92; return [i.x + u * c - v * s, i.y + u * s + v * c]; }); return { p, z: [z, z + 1.2], b: [Math.min(...p.map(q => q[0])), Math.min(...p.map(q => q[1])), Math.max(...p.map(q => q[0])), Math.max(...p.map(q => q[1]))] }; }); this.app.refreshBlocks(); e.touch();
   }
-  clearMeshes() { for (const m of [...this.root.children]) { this.root.remove(m); m.material.dispose(); m.dispose?.(); } }
+  clearMeshes() { this.app.engine.shadowDirty = true; for (const m of [...this.root.children]) { this.root.remove(m); m.material.dispose(); m.dispose?.(); } }
   dispose() { this.token = null; this.clearMeshes(); this.app.engine.scene.remove(this.root); }
 }

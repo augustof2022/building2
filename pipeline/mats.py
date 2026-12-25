@@ -12,4 +12,5 @@ M = dict(
  cabinet=((.36, .24, .15), 1), mirror=((.6, .6, .6), 1), dark=((.03, .03, .03), 1), grille=((.25, .25, .25), 1), trim=((.82, .82, .81), 1), lamp=((.8, .8, .8), 1), woodframe=((.27, .15, .085), 1),
  steel=((.45, .46, .47), 1), yellow=((.75, .47, .04), 1), red=((.5, .035, .03), 1),
 )
-ATLAS = dict(G=2048, L2=2048, L3=2048, S=2048, B1=1024, B2=1024, R=512)
+ATLAS = dict(G=2048, L2=2048, L3=2048, S=2048, B1=2048, B2=2048, R=512)
+SUNS = [(90, 40), (0, 40), (0, 88), (225, 45)]     # direction (0 = street side, 90 = parking side) and height of the four baked sun bounces

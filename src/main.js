@@ -8,6 +8,11 @@ const $ = s => document.querySelector(s), el = (t, c, h) => { const e = document
 const LV = { L3: 'Third floor', L2: 'Second floor', G: 'Ground floor', B1: 'Basement 1', B2: 'Basement 2' }, EYE = 1.6;
 const m2 = v => (Math.round(v * 10) / 10).toFixed(1), V3 = THREE.Vector3;
 
+// sun: direction from the street side and height; the rest are percentages, kelvin and camera stops
+const TIMES = { morning: { az: 60, alt: 35, sun: 100, sky: 100, lamps: 40, temp: 3400, ev: 0 }, midday: { az: 20, alt: 68, sun: 100, sky: 100, lamps: 40, temp: 3400, ev: 0 }, golden: { az: 38, alt: 9, sun: 120, sky: 95, lamps: 75, temp: 3200, ev: 0 }, evening: { az: -40, alt: -6, sun: 100, sky: 100, lamps: 105, temp: 3200, ev: 0 } };
+const TNAME = { morning: 'Morning', midday: 'Midday', golden: 'Sunset', evening: 'Evening' };
+const SLIDERS = [['az', 'Sun direction', -180, 180, 1, '°'], ['alt', 'Sun height', -6, 90, 1, '°'], ['sun', 'Sun strength', 0, 200, 5, '%'], ['sky', 'Sky brightness', 0, 200, 5, '%'], ['lamps', 'Room lights', 0, 250, 5, '%'], ['temp', 'Light colour', 2200, 6500, 100, ' K'], ['ev', 'Exposure', -2, 2, .1, '']];
+
 class App {
   constructor() {
     this.canvas = $('#view'); this.engine = new Engine(this.canvas); this.removed = new Set(); this.spaces = new Map(); this.prefs = new Map(); this.mode = 'over'; this.cut = null; this.sel = null; this.dims = false; this.keys = {}; this.stick = [0, 0]; this.yaw = 0; this.pitch = 0; this.p = { x: 9, y: 34, z: 1.5 }; this.fov = 50;
@@ -15,7 +20,7 @@ class App {
   async start() {
     const e = this.engine, bar = $('#load i'); const h = new URLSearchParams(location.hash.slice(1)); let removed = [];
     try {
-      this.plan = await e.init(); e.time = h.get('t') === 'day' ? 'day' : 'eve'; e.uTime.value = e.time === 'eve' ? 1 : 0; e.applySky();
+      this.plan = await e.init(); this.light = { ...(TIMES[h.get('t') === 'day' ? 'morning' : h.get('t')] || TIMES.evening) }; const own = (h.get('l') || '').split(',').map(Number); if (own.length === 7 && own.every(isFinite)) SLIDERS.forEach(([k, , a, b], i) => this.light[k] = Math.max(a, Math.min(b, own[i]))); e.setLight(this.light);
       this.nav = new Nav(this.plan); this.units = new Map(this.plan.units.map(u => [u.id, u]));
       removed = (h.get('u') || '').split(',').filter(k => this.units.has(k)); for (const p of this.plan.parts) if (removed.includes(p.a) && removed.includes(p.b)) this.removed.add(p.id);
       this.setTimeUI(); this.regroup(); let n = 0; const steps = ['S', 'G', 'L2', 'L3', 'R'];
@@ -68,7 +73,7 @@ class App {
     const [car, tree, plant, bike] = await Promise.all(['props/car.glb', 'props/tree.glb', 'props/plant_floor-02.glb', 'props/bike.glb'].map(f => loadGLB(f).then(d => flatten(d.scene)))); this.md = { car, tree, plant, bike };
   }
   instanced(parts, at, tint) {
-    const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), Y = new V3(0, 1, 0); return parts.map(({ geometry, material }) => { const mat = material.clone(); const m = new THREE.InstancedMesh(geometry, mat, at.length); at.forEach((a, i) => { m.setMatrixAt(i, M.compose(new V3(a[0], a[2], a[1]), Q.setFromAxisAngle(Y, a[3] || 0), new V3(1, 1, 1).multiplyScalar(a[4] || 1))); if (tint && /paint/.test(material.name)) { mat.color.set(0xffffff); m.setColorAt(i, new THREE.Color(...tint[i % tint.length])); } }); m.frustumCulled = false; m.userData.model = 1; return m; });
+    const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), Y = new V3(0, 1, 0); return parts.map(({ geometry, material }) => { const mat = material.clone(); const m = new THREE.InstancedMesh(geometry, mat, at.length); at.forEach((a, i) => { m.setMatrixAt(i, M.compose(new V3(a[0], a[2], a[1]), Q.setFromAxisAngle(Y, a[3] || 0), new V3(1, 1, 1).multiplyScalar(a[4] || 1))); if (tint && /paint/.test(material.name)) { mat.color.set(0xffffff); m.setColorAt(i, new THREE.Color(...tint[i % tint.length])); } }); m.frustumCulled = false; m.userData.model = 1; m.castShadow = m.receiveShadow = true; return m; });
   }
   dressLights() {
     const e = this.engine, { bays, trees, plants } = this.plan, out = this.outdoor = new THREE.Group(), md = this.md;
@@ -118,10 +123,10 @@ class App {
   // ---------------------------------------------------------------- what is visible
   levelShown(lv) { return this.engine.levels[lv]?.group.visible ?? false; }
   visibility() {
-    const e = this.engine, under = this.mode === 'walk' && this.p.z < -1, cutB = this.cut === 'B1' || this.cut === 'B2'; if (this.mode === 'walk') e.showLevels(null, under ? ['L2', 'L3', 'R'].concat(this.p.z < -4 ? ['G'] : []) : ['B2']); else e.showLevels(this.cut, this.cut ? [] : ['B1', 'B2']);
+    const e = this.engine, under = this.mode === 'walk' && this.p.z < -1, cutB = this.cut === 'B1' || this.cut === 'B2'; if (this.mode === 'walk') e.showLevels(null, under ? ['L2', 'L3', 'R'].concat(this.p.z < -4 ? ['G'] : []) : this.p.z < 2 ? [] : ['B2']); else e.showLevels(this.cut, this.cut ? [] : ['B1', 'B2']);
     const order = { G: 2, L2: 3, L3: 4 }, top = this.cut && !cutB ? order[this.cut] : 9; if (this.outdoor) this.outdoor.visible = this.levelShown('S'); for (const lv in this.under || {}) this.under[lv].visible = this.levelShown(lv); this.walkers?.children.forEach(m => m.visible = this.levelShown('G') && (m.userData.z < 5 || order[m.userData.z < 8 ? 'L2' : 'L3'] <= top));
-    for (const [k, s] of this.spaces) s.root.visible = this.levelShown(s.group.lv); for (const k in this.signs || {}) { const lv = k.slice(0, -1); this.signs[k].visible = this.levelShown(lv) && !(this.cut === lv && k.endsWith('s') && this.mode !== 'walk'); this.signs[k].material.color.setScalar(k.endsWith('s') ? 1.6 : lv[0] === 'B' ? .55 : e.time === 'eve' ? .16 : .9); }
-    for (const lv in this.glows || {}) { this.glows[lv].visible = this.levelShown(lv) && !(this.cut === lv && this.mode !== 'walk'); this.glows[lv].material.opacity = e.time === 'eve' ? .5 : .16; } this.doorsDirty = true; this.marks(); e.touch();
+    for (const [k, s] of this.spaces) s.root.visible = this.levelShown(s.group.lv); for (const k in this.signs || {}) { const lv = k.slice(0, -1); this.signs[k].visible = this.levelShown(lv) && !(this.cut === lv && k.endsWith('s') && this.mode !== 'walk'); this.signs[k].material.color.setScalar(k.endsWith('s') ? 1.6 : lv[0] === 'B' ? .55 : (.9 - .74 * e.night)); }
+    for (const lv in this.glows || {}) { this.glows[lv].visible = this.levelShown(lv) && !(this.cut === lv && this.mode !== 'walk'); this.glows[lv].material.opacity = (.16 + .34 * e.night) * Math.min(1.6, this.light.lamps / 100); } this.doorsDirty = true; this.marks(); e.touch();
   }
   // ---------------------------------------------------------------- overview
   setLevel(lv, instant) {
@@ -177,18 +182,18 @@ class App {
   touches(d, u) { const mx = (d.a[0] + d.b[0]) / 2, my = (d.a[1] + d.b[1]) / 2; return [[0, -.5], [0, .5], [-.5, 0], [.5, 0]].some(o => inPoly(mx + o[0], my + o[1], u.poly)); }
   walkAt(x, y, z, yaw) {
     const f = $('#fade'); f.classList.add('on'); setTimeout(() => {
-      this.mode = 'walk'; this.anim = null; this.controls.enabled = false; this.dest = null; const [a, b] = this.nav.push(x, y, z, .24); this.p = { x: a, y: b, z: this.nav.height(a, b, z) ?? z }; this.eyeZ = this.p.z; this.yaw = yaw; this.pitch = -.04; this.fov = innerWidth > innerHeight ? 62 : 74; document.body.classList.add('walk'); this.cut = null; this.zoneKey = undefined; this.visibility(); this.chips(); this.where(); this.collapse(true); this.panel(); this.engine.camera.near = .06; f.classList.remove('on'); this.engine.touch();
+      this.mode = 'walk'; this.engine.camera.near = .06; this.engine.camera.updateProjectionMatrix(); this.anim = null; this.controls.enabled = false; this.dest = null; const [a, b] = this.nav.push(x, y, z, .24); this.p = { x: a, y: b, z: this.nav.height(a, b, z) ?? z }; this.eyeZ = this.p.z; this.yaw = yaw; this.pitch = -.04; this.fov = innerWidth > innerHeight ? 62 : 74; document.body.classList.add('walk'); this.cut = null; this.zoneKey = undefined; this.visibility(); this.chips(); this.where(); this.collapse(true); this.panel(); this.engine.camera.near = .06; f.classList.remove('on'); this.engine.touch();
       if (!this.hinted) { this.hinted = 1; this.toast(this.engine.phone ? 'Drag to look around. Use the pad or tap the floor to walk.' : 'Drag to look around. Walk with W A S D or the arrow keys, or click the floor.', 5200); }
     }, 230);
   }
-  leaveWalk(stay) { this.mode = 'over'; document.body.classList.remove('walk'); this.dest = null; this.controls.enabled = true; this.zoneKey = undefined; this.engine.useProbe(this.engine.probe('out', new V3(13.5, 3.2, 24))); this.collapse(false); if (!stay) { const lv = this.lvOf(); this.setLevel(lv, true); } }
+  leaveWalk(stay) { this.mode = 'over'; this.engine.camera.near = .5; this.engine.camera.updateProjectionMatrix(); document.body.classList.remove('walk'); this.dest = null; this.controls.enabled = true; this.zoneKey = undefined; this.engine.useProbe(this.engine.probe('out', new V3(13.5, 3.2, 24))); this.collapse(false); if (!stay) { const lv = this.lvOf(); this.setLevel(lv, true); } }
   lvOf() { const z = this.p.z; return z > 7.6 ? 'L3' : z > 4 ? 'L2' : z > .3 ? 'G' : z > -3.6 ? 'B1' : 'B2'; }
   zone() { for (const g of this.groups.values()) if (Math.abs(g.z - this.p.z) < .3 && (g.units.some(u => inPoly(this.p.x, this.p.y, u.poly)) || g.strips.some(r => this.p.x > r[0] && this.p.x < r[2] && this.p.y > r[1] && this.p.y < r[3]))) return g; return null; }
   where() {
     const g = this.zone(), under = this.p.z < -.9, k = g ? g.key : under ? (this.p.z < -4 ? 'B2' : 'B1') : 'out', t = $('#here'); if (k !== this.zoneKey) {
       this.zoneKey = k; this.refreshProbe(); if (g) { if (g.key !== this.sel) this.select(g.key); } else if (this.sel) this.select(null); this.visibility();
     } const lv = LV[this.lvOf()]; const s = g ? `<b>${g.name}</b><span>${m2(g.area)} m² approx.</span>` : `<b>${under ? lv : this.p.z < 1.45 && this.p.z > -.2 ? 'Outside' : lv}</b><span>${under ? 'Parking' : this.p.z < 1.45 ? 'Forecourt and street' : 'Walkway'}</span>`; if (t.innerHTML !== s) t.innerHTML = s;
-    const un = this.p.z < -1 ? 1 + (this.p.z < -4) : 0; if (un !== this.wasUnder) { this.wasUnder = un; this.visibility(); } const fl = this.lvOf(); if (!g && fl !== this.wasFl) this.panel(); this.wasFl = g ? null : fl;
+    const un = this.p.z < -1 ? 1 + (this.p.z < -4) : this.p.z > 2 ? 3 : 0; if (un !== this.wasUnder) { this.wasUnder = un; this.visibility(); } const fl = this.lvOf(); if (!g && fl !== this.wasFl) this.panel(); this.wasFl = g ? null : fl;
   }
   refreshProbe(force) {
     if (this.mode !== 'walk') { this.engine.useProbe(this.engine.probe('out', new V3(13.5, 3.2, 24))); return; } const g = this.zone(), e = this.engine; if (g) e.useProbe(e.probe('u:' + g.key, g.eye), g.box, g.eye); else if (this.p.z < -.9) { const lv = this.p.z < -4 ? 'B2' : 'B1', c = new V3(9.6, this.plan.Z[lv] + 1.5, 15); if (e.levels[lv]?.nodes.length) e.useProbe(e.probe(lv, c), new THREE.Box3(new V3(.2, this.plan.Z[lv], .5), new V3(21, this.plan.Z[lv] + 3, 28.5)), c); } else e.useProbe(e.probe('out', new V3(13.5, 3.2, 24)));
@@ -219,12 +224,33 @@ class App {
   // ---------------------------------------------------------------- interface
   buildUI() {
     const L = $('#levels'); for (const [k, n, t] of [['', 'All', 'Whole building'], ['L3', '3F', LV.L3], ['L2', '2F', LV.L2], ['G', 'GF', LV.G], ['B1', 'B1', LV.B1], ['B2', 'B2', LV.B2]]) { const b = el('button', '', n); b.dataset.l = k; b.title = t; b.setAttribute('aria-label', t); b.onclick = () => this.setLevel(k || null); L.append(b); }
-    $('#time').onclick = async e => { const b = $('#time'); b.disabled = true; await this.engine.setTime(this.engine.time === 'eve' ? 'day' : 'eve'); this.setTimeUI(); this.refreshProbe(); const o = this.engine.probe('out', new V3(13.5, 3.2, 24)); this.outdoor?.traverse(m => m.isMesh && (m.material.envMap = o)); this.walkers?.children.forEach(m => m.material.envMap = o); for (const s of this.spaces.values()) s.build(); if (this.under) for (const lv in this.under) { const p = this.engine.probe(lv, new V3(9.6, this.plan.Z[lv] + 1.5, 15)); this.under[lv].traverse(m => m.isMesh && (m.material.envMap = p)); } this.visibility(); this.hash(); b.disabled = false; };
+    $('#time').onclick = () => this.lightPanel(); this.buildLight();
     $('#exit').onclick = () => this.leaveWalk(); $('#grab').onclick = () => this.collapse(!$('#sheet').classList.contains('min')); $('#share').onclick = () => this.share();
   }
-  setTimeUI() { const e = this.engine.time === 'eve'; $('#time').innerHTML = e ? 'Evening' : 'Day'; $('#time').setAttribute('aria-label', e ? 'Evening lighting. Switch to day' : 'Day lighting. Switch to evening'); $('#time').dataset.t = this.engine.time; }
+  // ---------------------------------------------------------------- light controls
+  preset() { return Object.keys(TIMES).find(k => SLIDERS.every(([q]) => TIMES[k][q] === this.light[q])); }
+  setTimeUI() {
+    const k = this.preset(), b = $('#time'), l = this.light; b.innerHTML = k ? TNAME[k] : 'Light'; b.dataset.t = this.engine.night > .6 ? 'eve' : 'day'; b.setAttribute('aria-label', `Light: ${k ? TNAME[k] : 'own setting'}. Change the sun and the lights`); if (!this.sl) return;
+    document.querySelectorAll('#times button').forEach(q => q.setAttribute('aria-pressed', q.dataset.k === k)); for (const [q, , a, z, , unit] of SLIDERS) { const [i, o] = this.sl[q], v = l[q]; i.value = v; i.style.setProperty('--p', (v - a) / (z - a) * 100 + '%'); const t = q === 'az' ? this.side(v) : q === 'alt' && v <= -2 ? 'Set' : q === 'ev' ? (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(1) : v + unit; o.textContent = t; i.setAttribute('aria-valuetext', t); } $('#lreset').disabled = k === 'evening';
+  }
+  side(a) { return ['Street', 'Street right', 'Parking side', 'Rear right', 'Rear', 'Rear left', 'Left side', 'Street left'][Math.round(((a + 360) % 360) / 45) % 8]; }
+  buildLight() {
+    const P = $('#light'), T = el('div', 'seg'); T.id = 'times'; for (const k in TIMES) { const b = el('button', '', TNAME[k]); b.dataset.k = k; b.onclick = () => { this.light = { ...TIMES[k] }; this.relight(true); }; T.append(b); } const G = el('div', 'sliders'); this.sl = {};
+    for (const [k, n, a, b, st] of SLIDERS) { const L = el('label', '', `<span>${n}<output></output></span>`), i = el('input'); Object.assign(i, { type: 'range', min: a, max: b, step: st }); i.oninput = () => { this.light[k] = +i.value; this.relight(); }; i.onchange = () => this.relight(true); L.append(i); G.append(L); this.sl[k] = [i, L.querySelector('output')]; }
+    const r = el('button', '', 'Reset'); r.id = 'lreset'; r.onclick = () => { this.light = { ...TIMES.evening }; this.relight(true); }; G.append(r); P.append(T, G); $('#lclose').onclick = () => this.lightPanel(false); this.setTimeUI();
+  }
+  lightPanel(on = !document.body.classList.contains('lit')) { document.body.classList.toggle('lit', on); $('#time').setAttribute('aria-expanded', on); $('#light').inert = !on; if (on) $('#toast').classList.remove('on'); }
+  // while a slider moves only the light itself changes; reflections follow once it rests
+  relight(done) {
+    this.engine.setLight(this.light); this.setTimeUI(); clearTimeout(this.lt); this.lt = setTimeout(() => this.reflect(), done ? 30 : 260);
+    for (const lv in this.glows || {}) this.glows[lv].material.opacity = (.16 + .34 * this.engine.night) * Math.min(1.6, this.light.lamps / 100);
+  }
+  reflect() {
+    const e = this.engine; e.clearProbes(); this.refreshProbe(); const o = e.probe('out', new V3(13.5, 3.2, 24)); this.outdoor?.traverse(m => m.isMesh && (m.material.envMap = o)); this.walkers?.children.forEach(m => m.material.envMap = o); for (const s of this.spaces.values()) s.build();
+    for (const lv in this.under || {}) { const p = e.probe(lv, new V3(9.6, this.plan.Z[lv] + 1.5, 15)); this.under[lv].traverse(m => m.isMesh && (m.material.envMap = p)); } this.visibility(); this.hash();
+  }
   collapse(v) { $('#sheet').classList.toggle('min', v); $('#grab').setAttribute('aria-expanded', !v); $('#grab').setAttribute('aria-label', v ? 'Show details' : 'Hide details'); }
-  hash() { const g = this.sel && this.groups.get(this.sel), h = new URLSearchParams(); if (this.engine.time === 'day') h.set('t', 'day'); if (g) { const p = this.pref(g.key); h.set('u', g.units.map(u => u.id).join(',')); if (p.set !== 'empty') h.set('f', p.set); if (p.people) h.set('p', p.people); } history.replaceState(null, '', '#' + h.toString().replace(/%2C/g, ',')); }
+  hash() { const g = this.sel && this.groups.get(this.sel), h = new URLSearchParams(); const pk = this.preset(); if (!pk) h.set('l', SLIDERS.map(([k]) => +this.light[k].toFixed(1)).join(',')); else if (pk !== 'evening') h.set('t', pk); if (g) { const p = this.pref(g.key); h.set('u', g.units.map(u => u.id).join(',')); if (p.set !== 'empty') h.set('f', p.set); if (p.people) h.set('p', p.people); } history.replaceState(null, '', '#' + h.toString().replace(/%2C/g, ',')); }
   async share() { this.hash(); const d = { title: document.title, url: location.href }; try { if (navigator.share && this.engine.phone) await navigator.share(d); else { await navigator.clipboard.writeText(d.url); this.toast('Link copied. It opens on this unit.'); } } catch (e) { if (e.name !== 'AbortError') this.toast('Copy the address from your browser to share this unit.'); } }
   panel() {
     const B = $('#body'), g = this.sel && this.groups.get(this.sel); $('#sheet').classList.toggle('floor', !g && !!this.cut); B.innerHTML = ''; B.scrollTop = 0; $('#share').hidden = !g;
@@ -246,7 +272,7 @@ class App {
   wide() { return innerWidth > 820; }
   toast(t, ms = 3200) { const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(this.tt); this.tt = setTimeout(() => e.classList.remove('on'), ms); }
   onResize() { this.engine.resize(innerWidth, innerHeight); if (this.mode === 'over' && this.controls && !this.anim) this.view(this.cut, true); if (this.mode === 'walk') this.fov = innerWidth > innerHeight ? 62 : 74; }
-  exposure(dt) { const e = this.engine, day = e.time === 'day', inside = this.mode === 'walk' && this.zoneKey !== 'out'; const t = day ? (inside ? 2.0 : this.cut && this.mode === 'over' ? 1.15 : .66) : inside ? 1.4 : 1.25, c = e.renderer.toneMappingExposure, d = t - c; if (Math.abs(d) > .003) { e.renderer.toneMappingExposure = Math.abs(d) < .01 ? t : c + d * Math.min(1, dt * 3.2); e.touch(); } }
+  exposure(dt) { const e = this.engine, n = e.night, stair = this.p.x < 4.4 && this.p.y > 10.7 && this.p.y < 13.55, inside = this.mode === 'walk' && (this.zoneKey !== 'out' || stair), under = /^B/.test(this.zoneKey || this.cut || ''); const t = (under ? 1.4 : (inside ? 2.0 : this.cut && this.mode === 'over' ? 1.0 : .66) * (1 - n) + (inside ? 1.4 : 1.25) * n) * 2 ** this.light.ev, c = e.renderer.toneMappingExposure, d = t - c; if (Math.abs(d) > .003) { e.renderer.toneMappingExposure = Math.abs(d) < .01 ? t : c + d * Math.min(1, dt * 3.2); e.touch(); } }
   frame(t) {
     requestAnimationFrame(q => this.frame(q)); const raw = (t - this.last) / 1000, dt = Math.min(.05, raw), e = this.engine; this.last = t;
     if (this.anim) { const a = this.anim; a.t = Math.min(1, a.t + dt / 1.1); const k = a.t < .5 ? 4 * a.t ** 3 : 1 - (-2 * a.t + 2) ** 3 / 2; e.camera.position.lerpVectors(a.p0, a.p1, k); this.controls.target.lerpVectors(a.q0, a.q1, k); e.camera.fov = a.f0 + (a.f1 - a.f0) * k; e.camera.updateProjectionMatrix(); e.camera.lookAt(this.controls.target); e.touch(); if (a.t === 1) { this.anim = null; this.controls.enabled = this.mode === 'over'; } }

@@ -3,12 +3,13 @@
   python bake.py scene.pkl outdir bake  LEVEL PASS SAMPLES     lightmap for one level
   python bake.py scene.pkl outdir vbake PASS SAMPLES           light for the small vertex-lit parts
   python bake.py scene.pkl outdir view  NAME PASS SAMPLES      check render
-PASS is day, dusk or lamps; add "-open" to bake with every removable partition taken out.
+PASS is sky, lamps or sun0 to sun3 (light bounced from the sun, four directions; the direct sun is drawn live in the page); add "-open" to bake with every removable partition taken out.
 """
 import bpy, sys, pickle, numpy as np, math, random, mathutils, os
 from collections import defaultdict
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from mats import M, ATLAS
+from mats import SUNS
 D = pickle.load(open(sys.argv[1], 'rb')); OUT = sys.argv[2]; MODE = sys.argv[3]; os.makedirs(OUT, exist_ok=True)
 bpy.ops.wm.read_factory_settings(use_empty=True)
 sc = bpy.context.scene; sc.render.engine = 'CYCLES'; cy = sc.cycles; cy.device = 'CPU'
@@ -83,16 +84,15 @@ def world(col_top, col_hor, strength):
     w = bpy.data.worlds.new('w'); sc.world = w; w.use_nodes = True; t = w.node_tree; bg = t.nodes['Background']
     tc = t.nodes.new('ShaderNodeTexCoord'); sx = t.nodes.new('ShaderNodeSeparateXYZ'); r = t.nodes.new('ShaderNodeValToRGB')
     t.links.new(tc.outputs['Generated'], sx.inputs[0]); t.links.new(sx.outputs[2], r.inputs[0]); t.links.new(r.outputs[0], bg.inputs[0]); r.color_ramp.elements[0].color = (*col_hor, 1); r.color_ramp.elements[1].color = (*col_top, 1); r.color_ramp.elements[1].position = .6; bg.inputs[1].default_value = strength
-SUN = np.array([.74, .50, .80]); SUN /= np.linalg.norm(SUN)       # plan axes, towards the sun: morning, from the east by the plan's north arrow
 def setup(p):
     k = p.replace('-open', '')
-    if k == 'day':
-        world((.32, .50, .92), (.82, .90, 1.0), 1.15)
-        l = bpy.data.lights.new('sun', 'SUN'); l.energy = 5.2; l.angle = .012; l.color = (1, .93, .82); o = bpy.data.objects.new('sun', l); sc.collection.objects.link(o); d = mathutils.Vector((-SUN[0], SUN[1], -SUN[2])); o.rotation_euler = d.to_track_quat('-Z', 'Y').to_euler()
-    elif k == 'dusk': world((.05, .13, .42), (.32, .36, .50), 1.0)
+    if k[:3] == 'sun':
+        world((0, 0, 0), (0, 0, 0), 0); az, al = (math.radians(v) for v in SUNS[int(k[3])]); d = (math.sin(az) * math.cos(al), math.cos(az) * math.cos(al), math.sin(al))
+        l = bpy.data.lights.new('sun', 'SUN'); l.energy = math.pi; l.angle = .02; o = bpy.data.objects.new('sun', l); sc.collection.objects.link(o); o.rotation_euler = mathutils.Vector((-d[0], d[1], -d[2])).to_track_quat('-Z', 'Y').to_euler()
+    elif k == 'sky': world((.52,) * 3, (.90,) * 3, 1.0)
     else:
         world((0, 0, 0), (0, 0, 0), 0)
-        W = (1, .80, .58); N = (1, .91, .79); C = (1, .97, .92)
+        W = N = C = (1, 1, 1)      # white here, the page gives it its colour
         for l in D['lampdefs']:
             kd = l['kind']; inside = l['power'] >= 40 and l['lv'] in ('G', 'L2', 'L3') and l['power'] != 60 and kd == 'spot'
             if kd == 'tube':
@@ -115,12 +115,12 @@ if MODE == 'bake':
     for m in {m for o in L for m in o.data.materials}:
         n = m.node_tree.nodes.new('ShaderNodeTexImage'); n.image = img; m.node_tree.nodes.active = n
     select(L); cy.samples = sp; cy.use_adaptive_sampling = False
-    bpy.ops.object.bake(type='DIFFUSE', pass_filter={'DIRECT', 'INDIRECT'}, margin=0, use_clear=False, target='IMAGE_TEXTURES')
+    bpy.ops.object.bake(type='DIFFUSE', pass_filter={'INDIRECT'} if p[:3] == 'sun' else {'DIRECT', 'INDIRECT'}, margin=0, use_clear=False, target='IMAGE_TEXTURES')
     a = np.empty(S * S * 4, np.float32); img.pixels.foreach_get(a); np.save(f'{OUT}/{lv}.{p}.npy', a.reshape(S, S, 4)[::-1]); print('baked', lv, p, float((a[3::4] > 0).mean()))
 elif MODE == 'vbake':
     p, sp = sys.argv[4], int(sys.argv[5]); setup(p); show(False); L = [VX[r][0] for r in VX]
     for o in L: a = o.data.color_attributes.new('c', 'FLOAT_COLOR', 'CORNER'); o.data.color_attributes.active_color = a
-    select(L); cy.samples = sp; bpy.ops.object.bake(type='DIFFUSE', pass_filter={'DIRECT', 'INDIRECT'}, target='VERTEX_COLORS'); res = {}
+    select(L); cy.samples = sp; bpy.ops.object.bake(type='DIFFUSE', pass_filter={'INDIRECT'} if p[:3] == 'sun' else {'DIRECT', 'INDIRECT'}, target='VERTEX_COLORS'); res = {}
     for r, (o, LL, n) in VX.items():
         me = o.data; c = np.empty(len(me.loops) * 4, np.float32); me.color_attributes['c'].data.foreach_get('color', c); c = c.reshape(-1, 4)[:, :3]; idx = np.empty(len(me.loops), np.int32); me.loops.foreach_get('vertex_index', idx)
         s = np.zeros((n, 3)); w = np.zeros(n); np.add.at(s, idx, c); np.add.at(w, idx, 1); s /= np.maximum(w, 1)[:, None]
@@ -133,4 +133,4 @@ else:
     if nm == 'top':
         for n, q in objs.items():
             pass
-    sc.render.resolution_x = 900; sc.render.resolution_y = 620; cy.samples = sp; cy.use_denoising = True; sc.view_settings.view_transform = 'AgX'; sc.view_settings.exposure = 0 if p == 'day' else 0.3; sc.render.filepath = f'{OUT}/view_{nm}_{p}.png'; bpy.ops.render.render(write_still=True)
+    sc.render.resolution_x = 900; sc.render.resolution_y = 620; cy.samples = sp; cy.use_denoising = True; sc.view_settings.view_transform = 'AgX'; sc.view_settings.exposure = 0 if p == 'sky' else 0.3; sc.render.filepath = f'{OUT}/view_{nm}_{p}.png'; bpy.ops.render.render(write_still=True)

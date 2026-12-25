@@ -4,18 +4,17 @@ import sys, os, json, pickle, struct, ctypes, numpy as np
 from collections import defaultdict
 from PIL import Image
 from scipy.ndimage import distance_transform_edt, gaussian_filter
-from mats import M, ATLAS
+from mats import M, ATLAS, SUNS
 D = pickle.load(open(sys.argv[1], 'rb')); B = sys.argv[2]; OUT = sys.argv[3]; os.makedirs(OUT, exist_ok=True)
 for i, v in enumerate(D['vx']): v['i'] = i
-RANGE = 3.
-MIX = dict(day=dict(day=1., lamps=.42), eve=dict(dusk=(1.5, 1.2, .82), lamps=1.05))
-if os.path.exists(f'{B}/mix.json'): MIX = json.load(open(f'{B}/mix.json'))
+# The page mixes these itself, so sun, sky and lamps can be turned up and down. Stored as sqrt(value / range).
+RANGE = dict(sky=1., lamps=3., sun=.6); SUN = [f'sun{i}' for i in range(4)]; LUM = np.array([.2126, .7152, .0722], np.float32)
+enc8 = lambda a, r: (np.sqrt(np.clip(a / r, 0, 1)) * 255 + .5).astype(np.uint8)
 try:
     import oidn
     from oidn import capi
     dev = oidn.NewDevice(); oidn.CommitDevice(dev)
 except Exception as e: print('no denoiser:', e); dev = None
-srgb = lambda a: np.where(a <= .0031308, a * 12.92, 1.055 * np.maximum(a, 1e-9) ** (1 / 2.4) - .055)
 def denoise(a):
     if dev is None: return a
     a = np.ascontiguousarray(a, np.float32); r = np.zeros_like(a); f = oidn.NewFilter(dev, 'RTLightmap')
@@ -42,26 +41,34 @@ def load(lv, p):
         near = distance_transform_edt(~M, return_distances=False, return_indices=True); out[y:y + h, x:x + w] = c[near[0], near[1]][g:-g, g:-g]
     return out, K
 stats = {}
+def half(a, n):
+    while a.shape[0] > n: a = (a[::2, ::2] + a[1::2, ::2] + a[::2, 1::2] + a[1::2, 1::2]) / 4
+    return a
 def level(job):
-    lv, op = job; st = {}; P = {p: load(lv, p + op) for p in ('day', 'dusk', 'lamps')}
-    for t, mix in MIX.items():
-        L = [(P[p][0] * np.array(k, np.float32), P[p][1]) for p, k in mix.items() if P.get(p)]
-        if not L: continue
-        a = sum(x for x, _ in L); m = L[0][1]; st[f'{lv}{op}.{t}'] = [round(float(np.percentile(a[m].mean(1), q)), 3) for q in (5, 50, 95, 99.5)]
-        im = Image.fromarray((srgb(np.clip(a / RANGE, 0, 1)) * 255 + .5).astype(np.uint8)); im.save(f'{OUT}/lm_{lv}{op}_{t}.webp', quality=92, method=4)
+    lv, op = job; st = {}; H = ATLAS[lv] // 2; big = {}; fin = {}; save = lambda im, k, q: Image.fromarray(im).save(f'{OUT}/lm_{lv}{op}_{k}.webp', quality=q, method=4)
+    for p in ['sky', 'lamps'] + SUN:
+        r = load(lv, p + op)
+        if r is None: continue
+        a, m = r; g = a @ LUM; k = p[:3] if p[:3] == 'sun' else p; st[f'{lv}{op}.{p}'] = [round(float(np.percentile(g[m], q)), 3) for q in (5, 50, 95, 99.5)]
+        if k == 'sun': i = int(p[3]); T = big.setdefault('sun', np.zeros((2 * H, 2 * H), np.uint8)); T[(i // 2) * H:(i // 2 + 1) * H, (i % 2) * H:(i % 2 + 1) * H] = enc8(half(g, H), RANGE[k])
+        else: save(enc8(g, RANGE[k]), p, 92)
+        fin[p] = half(a, H)
+    if 'sun' in big: save(big['sun'], 'sun', 90)
+    if fin:         # colour that light picks up from the walls and floors around, as a tint
+        a = sum(v * (.6 if k == 'lamps' else 1) for k, v in fin.items()) + .002; t = a / np.maximum(a @ LUM, 1e-5)[..., None]; save((np.clip(t / 2, 0, 1) * 255 + .5).astype(np.uint8), 'tint', 88)
     return st
 from multiprocessing.pool import ThreadPool
-for r in ThreadPool(4).imap_unordered(level, [(l, o) for l in (sys.argv[4].split(',') if len(sys.argv) > 4 else ATLAS) for o in ('', '-open') if any(os.path.exists(f'{B}/{l}.{p}{o}.npy') for p in ('day', 'dusk', 'lamps'))]): stats.update(r)
+for r in ThreadPool(4).imap_unordered(level, [(l, o) for l in (sys.argv[4].split(',') if len(sys.argv) > 4 else ATLAS) for o in ('', '-open') if any(os.path.exists(f'{B}/{l}.{p}{o}.npy') for p in ['sky', 'lamps'])]): stats.update(r)
 print(json.dumps(stats))
 # ---- vertex light
 VL = {}
-for p in ('day', 'dusk', 'lamps'):
+for p in ['sky', 'lamps'] + SUN:
     fn = f'{B}/vx.{p}.pkl'
     if os.path.exists(fn): VL[p] = pickle.load(open(fn, 'rb'))
-def vlight(i, st, n):
-    a = sum((VL[p][i] * np.array(k) for p, k in MIX[st].items() if p in VL), np.zeros((n, 3)))
-    if D['vx'][i]['lv'][0] == 'B': a = np.maximum(a, .16 if st == 'eve' else .07)      # pipes and light fittings sit in their own shadow
-    return a
+def vlight(i, n):
+    a = [enc8(VL[p][i] @ LUM, RANGE[p[:3] if p[:3] == 'sun' else p]) if p in VL else np.zeros(n, np.uint8) for p in ['sky', 'lamps'] + SUN]
+    if D['vx'][i]['lv'][0] == 'B': a[1] = np.maximum(a[1], 58)      # pipes and light fittings sit in their own shadow
+    return np.column_stack(a)
 # ---- glb writer
 class GLB:
     def __init__(s): s.buf = bytearray(); s.j = dict(asset=dict(version='2.0', generator='building2 pipeline'), scene=0, scenes=[dict(nodes=[])], nodes=[], meshes=[], accessors=[], bufferViews=[], materials=[], buffers=[]); s.m = {}
@@ -113,9 +120,20 @@ def tiled(f):
         if t['lv'] == f['lv'] and np.dot(t['n'], f['n']) > .9 and abs(Q[0, k] - P[0, k]) < .03 and min(P[:, o].max(), Q[:, o].max()) - max(P[:, o].min(), Q[:, o].min()) > .8 * np.ptp(P[:, o]): return True
     return False
 n0 = len(D['faces']); D['faces'] = [f for f in D['faces'] if not tiled(f)]; print('tiled over', n0 - len(D['faces']))
-# closes the step between the building slab and the lower forecourt slab, seen from the basement; borrows light from the ceiling beside it
-q = min((f for f in D['faces'] if f['lv'] == 'B1' and f['mat'] == 'conclight' and f['n'][2] < -.5), key=lambda f: abs(f['c'][0] - 8.5) + abs(f['c'][1] - 20)); P = np.array([(9.79, 12.4, .5), (9.79, 28.6, .5), (9.79, 28.6, 1.4), (9.79, 12.4, 1.4)])
-D['faces'].append(dict(lv='B1', grp='ceil', mat='conclight', own='', n=(-1, 0, 0), P=P, st=P[:, 1:], T=np.array([(0, 1, 2), (0, 2, 3)]), lm=np.tile(q['lm'].mean(0), (4, 1))))
+# the plain slabs under the floors stop 2 cm short of every edge, so their rims do not flicker through the wall faces
+from shapely.geometry import Polygon, Point
+from shapely.ops import unary_union
+rim = lambda f: f['dens'] == .3 and f['mat'] in ('concfloor', 'conclight'); by = defaultdict(list)
+for f in D['faces']:
+    if rim(f): by[(f['lv'], round(f['P'][0, 2], 3))].append(f)
+for L in by.values():
+    U = unary_union([Polygon(f['P'][t][:, :2]).buffer(1e-5) for f in L for t in f['T']])
+    for f in L:
+        f['P'] = np.array(f['P'], float)
+        for v in f['P']:
+            if U.boundary.distance(Point(v[:2])) < 1e-3:
+                q = [v[:2] + np.array([i, j]) * .02 for i in (-1, 0, 1) for j in (-1, 0, 1) if i or j]; q = [p for p in q if U.contains(Point(p))]
+                if q: v[:2] = max(q, key=lambda p: U.boundary.distance(Point(p)))
 AX = {p['id']: 0 if p['axis'] == 'h' else 1 for p in D['parts']}
 def tuck(f):
     """Runs partition ends 8 mm into the walls they meet, so no hairline gap shows at the corner."""
@@ -138,9 +156,9 @@ for lv in ATLAS:
     for v in D['vx']:
         if v['lv'] == lv: G[(v['grp'], v['mat'])].append(v)
     for (grp, m), L in sorted(G.items()):
-        V, N, I, C0, C1 = [], [], [], [], []; b = 0
+        V, N, I, C0 = [], [], [], []; b = 0
         for v in L:
-            P = view(v['v']); T = np.array([(q[0], q[j], q[j + 1]) for q in v['f'] for j in range(1, len(q) - 1)]); fn = np.cross(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]]); c = [vlight(v['i'], st, len(P)) for st in ('day', 'eve')]
+            P = view(v['v']); T = np.array([(q[0], q[j], q[j + 1]) for q in v['f'] for j in range(1, len(q) - 1)]); fn = np.cross(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]]); c = [vlight(v['i'], len(P))]
             if v['smooth']:
                 n = np.zeros_like(P); [np.add.at(n, T[:, k], fn) for k in range(3)]
             else:
@@ -150,9 +168,9 @@ for lv in ATLAS:
                 if (np.einsum('ij,ij->i', nn[T[:, 0]], fu) < .98).any():         # shared corners: split fully
                     ix = T.ravel(); P = P[ix]; c = [q[ix] for q in c]; n = np.repeat(fn, 3, 0); T = np.arange(len(ix)).reshape(-1, 3)
             n = n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
-            V.append(P); N.append(n); I.append(T + b); C0.append(c[0]); C1.append(c[1]); b += len(P)
-        enc = lambda C: np.column_stack([(np.sqrt(np.clip(np.concatenate(C) / RANGE, 0, 1)) * 255 + .5).astype(np.uint8), np.full(b, 255, np.uint8)])
-        g.mesh(f'vx/{lv}/{grp}/', m, np.concatenate(I).ravel(), dict(POSITION=np.concatenate(V), NORMAL=np.concatenate(N), COLOR_0=enc(C0), COLOR_1=enc(C1)))
+            V.append(P); N.append(n); I.append(T + b); C0.append(c[0]); b += len(P)
+        C = np.concatenate(C0); one = np.full((b, 1), 255, np.uint8)
+        g.mesh(f'vx/{lv}/{grp}/', m, np.concatenate(I).ravel(), dict(POSITION=np.concatenate(V), NORMAL=np.concatenate(N), COLOR_0=np.hstack([C[:, :3], one]), COLOR_1=np.hstack([C[:, 3:], one])))
     G = defaultdict(list)
     for q in D['glass']:
         if q['lv'] == lv: G[q['grp']].append(q)
@@ -161,5 +179,5 @@ for lv in ATLAS:
         g.mesh(f'gl/{lv}/{grp}/', 'glass', I, dict(POSITION=V, NORMAL=np.repeat(n, 4, 0)))
     g.save(f'{OUT}/raw_{lv}.glb')
 J = {k: D[k] for k in ('units', 'parts', 'doors', 'obst', 'floors', 'labels', 'bays', 'trees', 'plants', 'bikes', 'bcars', 'Z')}
-J['lamps'] = [dict(lv=l['lv'], x=round(l['x'], 2), y=round(l['y'], 2), z=round(l['z'], 2)) for l in D['lampdefs'] if l['kind'] != 'tube' and l['lv'][0] != 'B']; J['zones'] = D.get('zones', []); J['range'] = RANGE; J['mats'] = {k: v[0] for k, v in M.items()}
+J['lamps'] = [dict(lv=l['lv'], x=round(l['x'], 2), y=round(l['y'], 2), z=round(l['z'], 2)) for l in D['lampdefs'] if l['kind'] != 'tube' and l['lv'][0] != 'B']; J['zones'] = D.get('zones', []); J['range'] = RANGE; J['suns'] = SUNS; J['mats'] = {k: v[0] for k, v in M.items()}
 json.dump(J, open(f'{OUT}/plan.json', 'w'), separators=(',', ':'), default=lambda o: float(o))
