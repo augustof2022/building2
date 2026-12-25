@@ -1,0 +1,13 @@
+{
+  "name": "building2-walkthrough",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild src/main.js --bundle --minify --format=esm --target=es2021 --outfile=app.js",
+    "serve": "esbuild --servedir=."
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "three": "0.180.0"
+  }
+}

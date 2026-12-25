@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Building 2: walk through the units</title>
+<meta name="description" content="Walk through the commercial units of Building 2 in 3D. Pick a unit, see its floor area, join it with the one next door and put people inside.">
+<meta name="theme-color" content="#1b2129">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%231b2129'/%3E%3Cpath d='M7 25V8h7v10h11v7z' fill='%23d8662c'/%3E%3C/svg%3E">
+<link rel="preload" href="assets/archivo.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="view" aria-label="3D view of the building"></canvas>
+<div id="chips"></div>
+<header>
+  <h1>Building 2</h1>
+  <button id="time" class="bar"></button>
+</header>
+<nav id="levels" aria-label="Floor"></nav>
+<div id="here" aria-live="polite"></div>
+<button id="exit">Back to floor view</button>
+<div id="stick" aria-hidden="true"><i></i></div>
+<section id="sheet" aria-label="Unit details">
+  <button id="grab" aria-expanded="true" aria-label="Hide details"><i></i></button>
+  <div id="body"></div>
+  <button id="share" hidden>Share this unit</button>
+</section>
+<div id="toast" role="status"></div>
+<div id="fade"></div>
+<div id="load"><p>Opening the building</p><div><i></i></div></div>
+<noscript>This page needs JavaScript to show the 3D building.</noscript>
+<script type="module" src="app.js"></script>
+</body>
+</html>
