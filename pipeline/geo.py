@@ -360,6 +360,14 @@ def toilet_rear(lv, x0, x1, y0, y1, side):
 def awall(lv, y0, y1, z0, z1, mat='paint', dens=1):
     """Inside face of the left boundary wall."""
     face(lv, 'body', mat, [(.2, y1, z0), (.2, y0, z0), (.2, y0, z1), (.2, y1, z1)], (1, 0, 0), dens)
+def corner_post(lv, x0, x1, z0, z1):
+    """Closes the corner between a side wall and a rear window."""
+    n = 6; zs = [z0 + (z1 - z0) * k / n for k in range(n + 1)]; q = [(x0, yr(x0) + .01), (x1, yr(x1) + .01), (x1, yr(x1) + .3), (x0, yr(x0) + .3)]; k = math.hypot(1, .1164); V, F = [], []
+    a, b = (x0, x1 + .008) if x0 == 0 else (x0 - .008, x1)          # laps a little over the low wall, so no seam shows
+    face(lv, 'body', 'extgrey', [(a, yr(a), z0), (b, yr(b), z0), (b, yr(b), z1), (a, yr(a), z1)], (.1164 / k, -1 / k, 0))
+    for i in (1, 2, 3):          # the inside is lit per corner, so it needs no place in the light maps
+        a, b, k = q[i], q[(i + 1) % 4], len(V); V += [(*p, z) for z in zs for p in (a, b)]; F += [(k + 2 * j, k + 2 * j + 1, k + 2 * j + 3, k + 2 * j + 2) for j in range(n)]
+    vmesh(lv, 'body', 'paint', V, F)
 def rwall(lv, y0, y1, z0, z1, mat='paint', dens=1):
     a, b = (xr(y0), y0), (xr(y1), y1); L = math.hypot(b[0] - a[0], b[1] - a[1])
     face(lv, 'body', mat, [(*a, z0), (*b, z0), (*b, z1), (*a, z1)], (-(b[1] - a[1]) / L, (b[0] - a[0]) / L, 0), dens)
@@ -665,6 +673,7 @@ def build():
     for x0, x1 in ((.45, 2.7), (9.94, 13.78), (14.22, xr(2.4) - .25)):          # low wall with windows on the rear line
         rearwall(lv, x0, x1, z, z + .9); y0, y1 = yr(x0) + .1, yr(x1) + .1
         frame_line(lv, (x0, y0), (x1, y1), z + .9, 2.1, transom=1.5, dw=1.3)
+    for x0, x1 in ((0, .45), (xr(2.4) - .25, xo(yr(19.5)) - .002)): corner_post(lv, x0, x1, z, h)          # the corners beside those windows
     rwall(lv, 2.4, 10.6, z, h)
     id = 'CAFE|PROV'; g = 'part:' + id
     partition('CAFE', 'PROV', lv, [(1.35, 10.6)], t=.16, at=9.86, axis='v', glassy=True)
