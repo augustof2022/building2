@@ -3,7 +3,7 @@
   python bake.py scene.pkl outdir bake  LEVEL PASS SAMPLES     lightmap for one level
   python bake.py scene.pkl outdir vbake PASS SAMPLES           light for the small vertex-lit parts
   python bake.py scene.pkl outdir view  NAME PASS SAMPLES      check render
-PASS is sky, lamps or sun0 to sun3 (light bounced from the sun, four directions; the direct sun is drawn live in the page); add "-open" to bake with every removable partition taken out.
+PASS is sky, room, hall, court or base (the lights on each switch, base is both basements) or sun0 to sun3 (light bounced from the sun, four directions; the direct sun is drawn live in the page); add "-open" to bake with every removable partition taken out.
 """
 import bpy, sys, pickle, numpy as np, math, random, mathutils, os
 from collections import defaultdict
@@ -18,7 +18,7 @@ mats = {}
 def mat(n):
     if n in mats: return mats[n]
     m = bpy.data.materials.new(n); m.use_nodes = True; t = m.node_tree; t.nodes.clear()
-    o = t.nodes.new('ShaderNodeOutputMaterial'); b = t.nodes.new('ShaderNodeBsdfDiffuse'); b.inputs[0].default_value = (*M[n][0], 1); t.links.new(b.outputs[0], o.inputs[0]); mats[n] = m; return m
+    o = t.nodes.new('ShaderNodeOutputMaterial'); b = t.nodes.new('ShaderNodeBsdfDiffuse'); b.inputs[0].default_value = (*M[n.split(':')[0]][0], 1); t.links.new(b.outputs[0], o.inputs[0]); mats[n] = m; return m
 role = lambda g, own: 'strip' if g.startswith('strip') else 'part' if g.startswith('part') else 'unit' if own else 'rest'
 objs = {}
 def add(name, V, T, mi, names, uv=None, smooth=None):
@@ -69,11 +69,11 @@ def car(x, y, z, ang): pbox(x, y, z, ang, 4.2, 1.8, .5, .16); pbox(x, y, z, ang,
 for k in CARS: x, y, a = D['bays'][k]; car(x, y, .9, a)
 for x, y, z, a, _ in D['bcars']: car(x, y, z, a)
 for x, y, z, a, _ in D['bikes']: pbox(x, y, z, a, 1.3, .3, .5, .35); pbox(x + .62 * math.cos(a), y + .62 * math.sin(a), z, a, .55, .1, .55); pbox(x - .62 * math.cos(a), y - .62 * math.sin(a), z, a, .55, .1, .55)
-for x, y, z in D['trees']:
-    pbox(x, y, z, 0, .22, .22, 2.6)
-    for _ in range(900):
-        d = np.random.default_rng(_).normal(size=3); d /= np.linalg.norm(d); r = random.random() ** .4; p = np.array([x, y, z + 4.0]) + d * r * [1.7, 1.7, 1.5]
-        a = np.array([random.gauss(0, 1) for _ in range(3)]); a /= np.linalg.norm(a); b = np.cross(a, d); b /= np.linalg.norm(b) + 1e-6; quad(p, a * .11, b * .08)
+for x, y, z, k_ in [(*t[:3], t[3] if len(t) > 3 else 1) for t in D['trees'] + D['ctrees']]:
+    pbox(x, y, z, 0, .22, .22, 2.6 * k_)
+    for _ in range(900 if k_ == 1 else 260):
+        d = np.random.default_rng(_).normal(size=3); d /= np.linalg.norm(d); r = random.random() ** .4; p = np.array([x, y, z + 4.0 * k_]) + d * r * np.array([1.7, 1.7, 1.5]) * k_
+        a = np.array([random.gauss(0, 1) for _ in range(3)]); a /= np.linalg.norm(a); b = np.cross(a, d); b /= np.linalg.norm(b) + 1e-6; quad(p, a * (.11 if k_ == 1 else .22), b * (.08 if k_ == 1 else .16))
 for x, y, z in D['plants']:
     for _ in range(60):
         t = random.random() * 6.28; r = random.random() * .3; quad((x + r * math.cos(t), y + r * math.sin(t) * 1.4, z + .1 + random.random() * .5), (.07 * math.cos(t), .07 * math.sin(t), .03), (-.06 * math.sin(t), .06 * math.cos(t), .02))
@@ -94,7 +94,10 @@ def setup(p):
         world((0, 0, 0), (0, 0, 0), 0)
         W = N = C = (1, 1, 1)      # white here, the page gives it its colour
         for l in D['lampdefs']:
+            if l['zone'] != k: continue
             kd = l['kind']; inside = l['power'] >= 40 and l['lv'] in ('G', 'L2', 'L3') and l['power'] != 60 and kd == 'spot'
+            if kd == 'strip':
+                a = bpy.data.lights.new('t', 'AREA'); a.shape = 'RECTANGLE'; a.size = .012; a.size_y = l['size']; a.energy = l['power']; o = bpy.data.objects.new('t', a); o.rotation_euler = (0, math.radians(-35), 0); o.location = (l['x'], -l['y'], l['z']); sc.collection.objects.link(o); continue
             if kd == 'tube':
                 a = bpy.data.lights.new('t', 'AREA'); a.shape = 'RECTANGLE'; a.size = l['size']; a.size_y = .06; a.energy = l['power'] * .75; a.color = C; o = bpy.data.objects.new('t', a); o.rotation_euler = (0, 0, 0 if l['axis'] == 'x' else math.pi / 2); o.location = (l['x'], -l['y'], l['z']); sc.collection.objects.link(o); continue
             for down in ((True, False) if kd == 'updown' else (kd != 'up',)):
@@ -129,6 +132,7 @@ elif MODE == 'vbake':
 else:
     nm, p, sp = sys.argv[4], sys.argv[5], int(sys.argv[6]); setup(p); show(False)
     V = dict(front=((22, 52, 4), (8, 24, 5), 26), court=((16, 34, 2.6), (6, 16, 4.6), 20), top=((9, 20, 70), (9.0, 20.01, 0), 50), unit=((7.2, 32.9, 3.1), (1, 29, 2.3), 18), b1=((18, 26, -.9), (9, 10, -1.6), 18), walk=((8.8, 33, 3.1), (9, 12, 2.9), 20), rear=((13, 9.8, 6.8), (10.5, 3, 6.2), 18))
+    if os.environ.get('VIEW'): V[nm] = eval(os.environ['VIEW'])
     c, t, f = V[nm]; cam = bpy.data.cameras.new('c'); cam.lens = f; cam.clip_end = 500; o = bpy.data.objects.new('c', cam); sc.collection.objects.link(o); sc.camera = o; o.location = (c[0], -c[1], c[2]); o.rotation_euler = (mathutils.Vector((t[0], -t[1], t[2])) - o.location).to_track_quat('-Z', 'Y').to_euler()
     if nm == 'top':
         for n, q in objs.items():

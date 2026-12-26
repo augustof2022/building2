@@ -2,25 +2,26 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { Engine, loadGLB, flatten } from './engine.js';
 import { Nav, inPoly, bounds } from './nav.js';
-import { Space, SETS } from './fitout.js';
+import { Space, SETS, blobTexture } from './fitout.js';
 
 const $ = s => document.querySelector(s), el = (t, c, h) => { const e = document.createElement(t); if (c) e.className = c; if (h != null) e.innerHTML = h; return e; };
 const LV = { L3: 'Third floor', L2: 'Second floor', G: 'Ground floor', B1: 'Basement 1', B2: 'Basement 2' }, EYE = 1.6;
 const m2 = v => (Math.round(v * 10) / 10).toFixed(1), V3 = THREE.Vector3;
 
-// sun: direction from the street side and height; the rest are percentages, kelvin and camera stops
-const TIMES = { morning: { az: 60, alt: 35, sun: 100, sky: 100, lamps: 40, temp: 3400, ev: 0 }, midday: { az: 20, alt: 68, sun: 100, sky: 100, lamps: 40, temp: 3400, ev: 0 }, golden: { az: 38, alt: 9, sun: 120, sky: 95, lamps: 75, temp: 3200, ev: 0 }, evening: { az: -40, alt: -6, sun: 100, sky: 100, lamps: 105, temp: 3200, ev: 0 } };
+// sun: direction from the street side and height, for a front that faces about west (estimated from the site photos); the rest are percentages, kelvin and camera stops
+const TIMES = { morning: { az: 150, alt: 30, sun: 100, sky: 100, room: 40, hall: 20, court: 0, temp: 3400, ev: 0, base: 100 }, midday: { az: 88, alt: 64, sun: 100, sky: 100, room: 40, hall: 0, court: 0, temp: 3400, ev: 0, base: 100 }, golden: { az: 24, alt: 9, sun: 120, sky: 95, room: 75, hall: 80, court: 60, temp: 3200, ev: 0, base: 100 }, evening: { az: 28, alt: -6, sun: 100, sky: 100, room: 100, hall: 110, court: 110, temp: 3600, ev: 0, base: 100 } };
 const TNAME = { morning: 'Morning', midday: 'Midday', golden: 'Sunset', evening: 'Evening' };
-const SLIDERS = [['az', 'Sun direction', -180, 180, 1, '°'], ['alt', 'Sun height', -6, 90, 1, '°'], ['sun', 'Sun strength', 0, 200, 5, '%'], ['sky', 'Sky brightness', 0, 200, 5, '%'], ['lamps', 'Room lights', 0, 250, 5, '%'], ['temp', 'Light colour', 2200, 6500, 100, ' K'], ['ev', 'Exposure', -2, 2, .1, '']];
+const SLIDERS = [['room', 'Rooms', 0, 250, 5, '%'], ['hall', 'Hallways and balconies', 0, 250, 5, '%'], ['court', 'Courtyard', 0, 250, 5, '%'], ['base', 'Basements', 0, 250, 5, '%'], ['temp', 'Light colour', 2200, 6500, 100, ' K'], ['az', 'Sun direction', -180, 180, 1, '°'], ['alt', 'Sun height', -6, 90, 1, '°'], ['sun', 'Sun strength', 0, 200, 5, '%'], ['sky', 'Sky brightness', 0, 200, 5, '%'], ['ev', 'Exposure', -2, 2, .1, '']];
+const LAMPS = ['room', 'hall', 'court', 'base'], LINK = ['az', 'alt', 'sun', 'sky', 'room', 'hall', 'court', 'temp', 'ev', 'base'], store = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { } } };
 
 class App {
   constructor() {
-    this.canvas = $('#view'); this.engine = new Engine(this.canvas); this.removed = new Set(); this.spaces = new Map(); this.prefs = new Map(); this.mode = 'over'; this.cut = null; this.sel = null; this.dims = false; this.keys = {}; this.stick = [0, 0]; this.yaw = 0; this.pitch = 0; this.p = { x: 9, y: 34, z: 1.5 }; this.fov = 50;
+    this.canvas = $('#view'); const q = new URLSearchParams(location.hash.slice(1)).get('q') || store.get('b2-quality'); this.chosen = /^(high|light)$/.test(q || ''); this.quality = this.chosen ? q : (navigator.deviceMemory || 8) < 4 ? 'light' : 'high'; this.engine = new Engine(this.canvas, this.quality); this.lampWas = {}; this.removed = new Set(); this.spaces = new Map(); this.prefs = new Map(); this.mode = 'over'; this.cut = null; this.sel = null; this.dims = false; this.keys = {}; this.stick = [0, 0]; this.yaw = 0; this.pitch = 0; this.p = { x: 9, y: 34, z: 1.5 }; this.fov = 50;
   }
   async start() {
     const e = this.engine, bar = $('#load i'); const h = new URLSearchParams(location.hash.slice(1)); let removed = [];
     try {
-      this.plan = await e.init(); this.light = { ...(TIMES[h.get('t') === 'day' ? 'morning' : h.get('t')] || TIMES.evening) }; const own = (h.get('l') || '').split(',').map(Number); if (own.length === 7 && own.every(isFinite)) SLIDERS.forEach(([k, , a, b], i) => this.light[k] = Math.max(a, Math.min(b, own[i]))); e.setLight(this.light);
+      this.plan = await e.init(); this.light = { ...(TIMES[h.get('t') === 'day' ? 'morning' : h.get('t')] || TIMES.evening) }; const raw = h.get('l') || ''; let own = raw.split(',').map(Number); if (own.length === 7) own = [...own.slice(0, 4), own[4], own[4], own[4], own[5], own[6], 100]; if (raw && own.length === 10 && own.every(isFinite)) LINK.forEach((k, i) => { const [, , a, b] = SLIDERS.find(q => q[0] === k); this.light[k] = Math.max(a, Math.min(b, own[i])); }); e.setLight(this.light);
       this.nav = new Nav(this.plan); this.units = new Map(this.plan.units.map(u => [u.id, u]));
       removed = (h.get('u') || '').split(',').filter(k => this.units.has(k)); for (const p of this.plan.parts) if (removed.includes(p.a) && removed.includes(p.b)) this.removed.add(p.id);
       this.setTimeUI(); this.regroup(); let n = 0; const steps = ['S', 'G', 'L2', 'L3', 'R'];
@@ -70,35 +71,41 @@ class App {
   refreshBlocks() { this.nav.extra = [...this.spaces.values()].flatMap(s => s.blocks || []); if (this.mode === 'walk') { const [x, y] = this.nav.push(this.p.x, this.p.y, this.p.z, .24); if (this.nav.height(x, y, this.p.z) !== null) { this.p.x = x; this.p.y = y; } } }
   // ---------------------------------------------------------------- site dressing
   async dressing() {
-    const [car, tree, plant, bike] = await Promise.all(['props/car.glb', 'props/tree.glb', 'props/plant_floor-02.glb', 'props/bike.glb'].map(f => loadGLB(f).then(d => flatten(d.scene)))); this.md = { car, tree, plant, bike };
+    const [car, tree, plant, bike, tree2, shrub] = await Promise.all(['props/car.glb', 'props/tree.glb', 'props/plant_floor-02.glb', 'props/bike.glb', 'props/tree2.glb', 'props/shrub.glb'].map(f => loadGLB(f).then(d => flatten(d.scene)))); this.md = { car, tree, plant, bike, tree2, shrub };
   }
-  instanced(parts, at, tint) {
-    const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), Y = new V3(0, 1, 0); return parts.map(({ geometry, material }) => { const mat = material.clone(); const m = new THREE.InstancedMesh(geometry, mat, at.length); at.forEach((a, i) => { m.setMatrixAt(i, M.compose(new V3(a[0], a[2], a[1]), Q.setFromAxisAngle(Y, a[3] || 0), new V3(1, 1, 1).multiplyScalar(a[4] || 1))); if (tint && /paint/.test(material.name)) { mat.color.set(0xffffff); m.setColorAt(i, new THREE.Color(...tint[i % tint.length])); } }); m.frustumCulled = false; m.userData.model = 1; m.castShadow = m.receiveShadow = true; return m; });
+  instanced(parts, at, tint, probe = null, gain = 1.25, amb) {
+    const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), Y = new V3(0, 1, 0); return parts.map(({ geometry, material }) => { const mat = this.engine.dynMaterial(material, probe, gain, amb); const m = new THREE.InstancedMesh(geometry, mat, at.length); at.forEach((a, i) => { m.setMatrixAt(i, M.compose(new V3(a[0], a[2], a[1]), Q.setFromAxisAngle(Y, a[3] || 0), new V3(1, 1, 1).multiplyScalar(a[4] || 1))); if (tint && /paint/.test(material.name)) { mat.color.set(0xffffff); m.setColorAt(i, new THREE.Color(...tint[i % tint.length])); } }); m.frustumCulled = false; m.userData.model = 1; m.castShadow = m.receiveShadow = true; return m; });
   }
   dressLights() {
     const e = this.engine, { bays, trees, plants } = this.plan, out = this.outdoor = new THREE.Group(), md = this.md;
-    const paint = [[.72, .72, .71], [.03, .035, .04], [.30, .02, .02], [.32, .35, .38], [.02, .07, .16]];
-    out.add(...this.instanced(md.car, [6, 5, 2, 0].map((k, i) => [bays[k][0], bays[k][1], .9, -bays[k][2] + (i % 2 ? 0 : Math.PI)]), paint)); out.add(...this.instanced(md.tree.map(q => q), trees.map((t, i) => [t[0], t[1], t[2], i * 2.1, .074])));
-    const leaves = md.plant.filter(q => /lea|plant/i.test(q.material.name) && !/pot(?!ted)/i.test(q.material.name)); this.leafNames = md.plant.map(q => q.material.name); out.add(...this.instanced(leaves.length ? leaves : md.plant, plants.flatMap((t, i) => [[t[0] - .02, t[1] - .25, t[2] - .28, i * 1.7, 1.05], [t[0] + .02, t[1] + .28, t[2] - .3, i * 2.3 + 1, .95]])));
-    out.traverse(o => { if (o.isMesh) { o.material.envMap = e.probes.get('out').tex; o.material.envMapIntensity = 1.25; if (o.material.alphaTest || o.material.transparent) { o.material.alphaTest = .45; o.material.transparent = false; o.material.side = 2; } } }); e.scene.add(out);
+    const paint = [[.60, .61, .62], [.018, .02, .024], [.66, .655, .63], [.17, .185, .20]], pr = e.probes.get('out').tex, add = (parts, at, tint, gain) => at.length && out.add(...this.instanced(parts, at, tint, pr, gain, [.035, .10, .06]));
+    add(md.car, [6, 5, 2, 0].map((k, i) => [bays[k][0], bays[k][1], .9, -bays[k][2] + (i % 2 ? 0 : Math.PI), [.97, .95, .98, .96][i]]), paint);
+    add(md.tree, trees.map((t, i) => [t[0], t[1], t[2], i * 2.1, 1])); const C = this.plan.ctrees, own = out.children.length; add(md.tree, C.filter((t, i) => i % 2).map((t, i) => [t[0], t[1], t[2], i * 1.7, t[3]])); add(md.tree2, C.filter((t, i) => !(i % 2)).map((t, i) => [t[0], t[1], t[2], i * 2.3, t[3]]));
+    out.children.slice(own).forEach(m => m.userData.street = 1); const leaves = md.plant.filter(q => /lea|plant/i.test(q.material.name) && !/pot(?!ted)/i.test(q.material.name)); add(leaves.length ? leaves : md.plant, plants.flatMap((t, i) => i % 2 ? [] : [[t[0] - .02, t[1] - .2, t[2] - .28, i * 1.7, 1.05]])); add(md.shrub, plants.flatMap((t, i) => [[t[0] + .03, t[1] + (i % 2 ? 0 : .32), t[2] - .06, i * 2.3 + 1, .40 + (i * .37 % 1) * .14], [t[0] - .04, t[1] - (i % 2 ? .34 : .52), t[2] - .06, i * 1.9 + 4, .30 + (i * .61 % 1) * .12]]));
+    const A = [8.2, 42.47], B = [21.9, 42.617], len = Math.hypot(B[0] - A[0], B[1] - A[1]), dr = new THREE.BoxGeometry(len, .03, .16), dm = e.dynMaterial(new THREE.MeshStandardMaterial({ color: 0x3a3b3c, roughness: .6, metalness: .3 }), pr, 1.2, [.02, .06, .04]), drain = new THREE.Mesh(dr, dm); drain.position.set((A[0] + B[0]) / 2, -.012, (A[1] + B[1]) / 2); drain.rotation.y = -Math.atan2(B[1] - A[1], B[0] - A[0]); drain.receiveShadow = true; out.add(drain);     // slot drain where the forecourt meets the pavement
+    out.traverse(o => { o.userData.noProbe = false; }); e.scene.add(out); this.blobs(out, [6, 5, 2, 0].map(k => [bays[k][0], bays[k][1], .9, -bays[k][2], 5.0, 2.2]));
     this.glow();
   }
+  // soft dark patch under things that stand outside
+  blobs(g, L) { const m = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: blobTexture(), transparent: true, opacity: .62, color: 0x070605, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), L.length), M = new THREE.Matrix4(), Q = new THREE.Quaternion(), Y = new V3(0, 1, 0); L.forEach((a, i) => m.setMatrixAt(i, M.compose(new V3(a[0], a[2] + .012, a[1]), Q.setFromAxisAngle(Y, a[3]), new V3(a[4], 1, a[5])))); m.frustumCulled = false; m.renderOrder = 1; g.add(m); }
   dressBasement() {
     const e = this.engine; this.under = {}; const cols = [[.45, .02, .02], [.03, .03, .035], [.05, .12, .32], [.6, .6, .58], [.5, .3, .03]];
-    for (const lv of ['B1', 'B2']) { const z = this.plan.Z[lv], g = this.under[lv] = new THREE.Group(), pr = e.probe(lv, new V3(9.6, z + 1.5, 15)), at = this.plan.bikes.filter(b => b[2] === z).map(b => [b[0], b[1], z, -b[3]]); g.add(...this.instanced(this.md.bike, at, cols)); if (lv === 'B1') g.add(...this.instanced(this.md.car, this.plan.bcars.map(b => [b[0], b[1], z, -b[3]]), [[.72, .72, .71], [.03, .035, .04], [.28, .3, .33]])); g.traverse(o => { if (o.isMesh) o.material.envMap = pr; }); g.visible = false; e.scene.add(g); }
+    for (const lv of ['B1', 'B2']) { const z = this.plan.Z[lv], g = this.under[lv] = new THREE.Group(), pr = e.probe(lv, new V3(9.6, z + 1.5, 15)), at = this.plan.bikes.filter(b => b[2] === z).map(b => [b[0], b[1], z, -b[3]]); g.add(...this.instanced(this.md.bike, at, cols)); if (lv === 'B1') g.add(...this.instanced(this.md.car, this.plan.bcars.map(b => [b[0], b[1], z, -b[3]]), [[.62, .62, .61], [.03, .035, .04], [.28, .3, .33]])); g.traverse(o => { if (o.isMesh) o.material.envMap = pr; }); g.visible = false; e.scene.add(g); }
     this.visibility();
   }
   async passersby() {
     // a few people outside for scale, on the walkway, steps and balconies
-    const g = this.walkers = new THREE.Group(), e = this.engine, L = [[1, 8.9, 27.2, 1.5, .4], [0, 9.0, 28.1, 1.5, 2.9], [4, 11.6, 21.4, .9, -1.3], [3, 13.2, 26.2, .9, 1.9], [7, 9.05, 20.6, 5.15, 1.4], [6, 11.4, 11.6, 8.65, .1], [5, 6.6, 34.6, 8.65, .2]];
-    for (const [m, x, y, z, f] of L) { const parts = await loadGLB(`people/p${m}.glb`).then(d => flatten(d.scene)); for (const q of this.instanced(parts, [[x, y, z, f]])) { q.material.envMap = e.probes.get('out')?.tex || e.scene.environment; q.material.envMapIntensity = 2.1; q.userData.z = z; g.add(q); } } e.scene.add(g); this.visibility(); e.touch();
+    const g = this.walkers = new THREE.Group(), e = this.engine, L = [[1, 8.9, 27.2, 1.5, .4], [0, 9.0, 28.1, 1.5, 2.9], [12, 11.9, 21.4, .9, .25], [13, 13.4, 29.6, .9, 3.0], [14, 6.2, 43.4, 0, 1.6], [7, 9.05, 20.6, 5.15, 1.4], [6, 11.4, 11.6, 8.65, .1], [5, 6.6, 34.6, 8.65, .2], [15, 15.2, 11.7, 1.5, -1.5]], pr = e.probes.get('out')?.tex || e.scene.environment;
+    await Promise.all(L.map(async ([m, x, y, z, f]) => { const parts = await loadGLB(`people/p${m}.glb`).then(d => flatten(d.scene)); for (const q of this.instanced(parts, [[x, y, z, f]], null, pr, 1.5, z > 1 ? [.10, .20, .02] : [.06, .12, .06])) { q.userData.z = z; g.add(q); } }));
+    for (const z of new Set(L.map(a => a[3]))) { const q = new THREE.Group(); this.blobs(q, L.filter(a => a[3] === z).map(a => [a[1], a[2], z, a[4], .8, .66])); q.children[0].userData.z = z; g.add(q.children[0]); } e.scene.add(g); this.visibility(); e.shadowDirty = true; e.touch();
   }
   glow() {
     // soft halo at every fitting, strongest in the evening
     const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d'), gr = x.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, 'rgba(255,214,160,1)'); gr.addColorStop(.18, 'rgba(255,196,130,.42)'); gr.addColorStop(1, 'rgba(255,170,90,0)'); x.fillStyle = gr; x.fillRect(0, 0, 64, 64);
     this.glowTex = new THREE.CanvasTexture(c); this.glowTex.colorSpace = THREE.SRGBColorSpace; this.glows = {};
-    for (const lv of ['S', 'G', 'L2', 'L3']) { const P = this.plan.lamps.filter(l => l.lv === lv); if (!P.length) continue; const g = new THREE.BufferGeometry().setFromPoints(P.map(l => new V3(l.x, l.z - .03, l.y))), m = new THREE.Points(g, new THREE.PointsMaterial({ map: this.glowTex, size: .62, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: .5 })); m.userData.noProbe = true; m.renderOrder = 6; this.glows[lv] = m; this.engine.scene.add(m); }
+    for (const lv of ['S', 'G', 'L2', 'L3']) for (const zone of ['room', 'hall', 'court']) { const P = this.plan.lamps.filter(l => l.lv === lv && l.zone === zone); if (!P.length) continue; const g = new THREE.BufferGeometry().setFromPoints(P.map(l => new V3(l.x, l.z - .03, l.y))), m = new THREE.Points(g, new THREE.PointsMaterial({ map: this.glowTex, size: .55, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: .5 })); Object.assign(m.userData, { noProbe: true, lv, zone }); m.renderOrder = 6; this.glows[lv + zone] = m; this.engine.scene.add(m); }
   }
+  shine(m) { m.material.opacity = (.05 + .30 * this.engine.night) * Math.min(1.6, this.light[m.userData.zone] / 100); }
   buildSigns() {
     // unit signs and bay numbers share one texture
     const S = 1024, c = document.createElement('canvas'); c.width = c.height = S; const x = c.getContext('2d'); let px = 4, py = 4, rh = 0; const at = {}; x.fillStyle = '#fff'; x.textBaseline = 'middle';
@@ -124,9 +131,9 @@ class App {
   levelShown(lv) { return this.engine.levels[lv]?.group.visible ?? false; }
   visibility() {
     const e = this.engine, under = this.mode === 'walk' && this.p.z < -1, cutB = this.cut === 'B1' || this.cut === 'B2'; if (this.mode === 'walk') e.showLevels(null, under ? ['L2', 'L3', 'R'].concat(this.p.z < -4 ? ['G'] : []) : this.p.z < 2 ? [] : ['B2']); else e.showLevels(this.cut, this.cut ? [] : ['B1', 'B2']);
-    const order = { G: 2, L2: 3, L3: 4 }, top = this.cut && !cutB ? order[this.cut] : 9; if (this.outdoor) this.outdoor.visible = this.levelShown('S'); for (const lv in this.under || {}) this.under[lv].visible = this.levelShown(lv); this.walkers?.children.forEach(m => m.visible = this.levelShown('G') && (m.userData.z < 5 || order[m.userData.z < 8 ? 'L2' : 'L3'] <= top));
+    const order = { G: 2, L2: 3, L3: 4 }, top = this.cut && !cutB ? order[this.cut] : 9; if (this.outdoor) { this.outdoor.visible = this.levelShown('S'); this.outdoor.children.forEach(m => { if (m.userData.street) m.visible = !this.cut || this.mode === 'walk'; }); } for (const lv in this.under || {}) this.under[lv].visible = this.levelShown(lv); this.walkers?.children.forEach(m => m.visible = this.levelShown('G') && (m.userData.z < 5 || order[m.userData.z < 8 ? 'L2' : 'L3'] <= top));
     for (const [k, s] of this.spaces) s.root.visible = this.levelShown(s.group.lv); for (const k in this.signs || {}) { const lv = k.slice(0, -1); this.signs[k].visible = this.levelShown(lv) && !(this.cut === lv && k.endsWith('s') && this.mode !== 'walk'); this.signs[k].material.color.setScalar(k.endsWith('s') ? 1.6 : lv[0] === 'B' ? .55 : (.9 - .74 * e.night)); }
-    for (const lv in this.glows || {}) { this.glows[lv].visible = this.levelShown(lv) && !(this.cut === lv && this.mode !== 'walk'); this.glows[lv].material.opacity = (.16 + .34 * e.night) * Math.min(1.6, this.light.lamps / 100); } this.doorsDirty = true; this.marks(); e.touch();
+    for (const k in this.glows || {}) { const m = this.glows[k], lv = m.userData.lv; this.shine(m); m.visible = this.light[m.userData.zone] > 0 && this.levelShown(lv) && !(this.cut === lv && this.mode !== 'walk'); } this.doorsDirty = true; this.marks(); e.touch();
   }
   // ---------------------------------------------------------------- overview
   setLevel(lv, instant) {
@@ -135,7 +142,7 @@ class App {
     this.panel(); this.view(lv, instant); this.chips();
   }
   view(lv, instant) {
-    const Z = this.plan.Z; if (!lv) { const wide = innerWidth > innerHeight; this.fly(wide ? new V3(21, 6.4, 50) : new V3(18.6, 7.4, 58), new V3(wide ? 5.6 : 9.4, wide ? 5.4 : 1.6, 20), wide ? 46 : 54, instant); return; }
+    const Z = this.plan.Z; if (!lv) { const wide = innerWidth > innerHeight; this.fly(wide ? new V3(21, 6.4, 50) : new V3(15.2, 7.6, 57.5), new V3(wide ? 5.6 : 9, wide ? 5.4 : 1.9, 20), wide ? 46 : 54, instant); return; }
     const g = this.sel && this.groups.get(this.sel), b = g ? g.box.clone().expandByScalar(1) : new THREE.Box3(new V3(0, Z[lv], 0), new V3(lv[0] === 'B' ? 21 : lv === 'G' ? 21 : 20, Z[lv] + 3, lv[0] === 'B' ? 32 : 36)); this.fit(b, innerWidth > 820 ? new V3(.16, 1.3, .62) : new V3(.05, 1.3, .34), 36, instant);
   }
   fit(b, dir, fov, instant) {
@@ -182,11 +189,11 @@ class App {
   touches(d, u) { const mx = (d.a[0] + d.b[0]) / 2, my = (d.a[1] + d.b[1]) / 2; return [[0, -.5], [0, .5], [-.5, 0], [.5, 0]].some(o => inPoly(mx + o[0], my + o[1], u.poly)); }
   walkAt(x, y, z, yaw) {
     const f = $('#fade'); f.classList.add('on'); setTimeout(() => {
-      this.mode = 'walk'; this.engine.camera.near = .06; this.engine.camera.updateProjectionMatrix(); this.anim = null; this.controls.enabled = false; this.dest = null; const [a, b] = this.nav.push(x, y, z, .24); this.p = { x: a, y: b, z: this.nav.height(a, b, z) ?? z }; this.eyeZ = this.p.z; this.yaw = yaw; this.pitch = -.04; this.fov = innerWidth > innerHeight ? 62 : 74; document.body.classList.add('walk'); this.cut = null; this.zoneKey = undefined; this.visibility(); this.chips(); this.where(); this.collapse(true); this.panel(); this.engine.camera.near = .06; f.classList.remove('on'); this.engine.touch();
+      this.mode = 'walk'; this.engine.camera.near = .09; this.engine.camera.updateProjectionMatrix(); this.anim = null; this.controls.enabled = false; this.dest = null; const [a, b] = this.nav.push(x, y, z, .24); this.p = { x: a, y: b, z: this.nav.height(a, b, z) ?? z }; this.eyeZ = this.p.z; this.yaw = yaw; this.pitch = -.04; this.fov = innerWidth > innerHeight ? 62 : 74; document.body.classList.add('walk'); this.cut = null; this.zoneKey = undefined; this.visibility(); this.chips(); this.where(); this.collapse(true); this.panel(); this.engine.camera.near = .09; f.classList.remove('on'); this.engine.touch();
       if (!this.hinted) { this.hinted = 1; this.toast(this.engine.phone ? 'Drag to look around. Use the pad or tap the floor to walk.' : 'Drag to look around. Walk with W A S D or the arrow keys, or click the floor.', 5200); }
     }, 230);
   }
-  leaveWalk(stay) { this.mode = 'over'; this.engine.camera.near = .5; this.engine.camera.updateProjectionMatrix(); document.body.classList.remove('walk'); this.dest = null; this.controls.enabled = true; this.zoneKey = undefined; this.engine.useProbe(this.engine.probe('out', new V3(13.5, 3.2, 24))); this.collapse(false); if (!stay) { const lv = this.lvOf(); this.setLevel(lv, true); } }
+  leaveWalk(stay) { this.mode = 'over'; this.engine.camera.near = 1; this.engine.camera.updateProjectionMatrix(); document.body.classList.remove('walk'); this.dest = null; this.controls.enabled = true; this.zoneKey = undefined; this.engine.useProbe(this.engine.probe('out', new V3(13.5, 3.2, 24))); this.collapse(false); if (!stay) { const lv = this.lvOf(); this.setLevel(lv, true); } }
   lvOf() { const z = this.p.z; return z > 7.6 ? 'L3' : z > 4 ? 'L2' : z > .3 ? 'G' : z > -3.6 ? 'B1' : 'B2'; }
   zone() { for (const g of this.groups.values()) if (Math.abs(g.z - this.p.z) < .3 && (g.units.some(u => inPoly(this.p.x, this.p.y, u.poly)) || g.strips.some(r => this.p.x > r[0] && this.p.x < r[2] && this.p.y > r[1] && this.p.y < r[3]))) return g; return null; }
   where() {
@@ -231,26 +238,36 @@ class App {
   preset() { return Object.keys(TIMES).find(k => SLIDERS.every(([q]) => TIMES[k][q] === this.light[q])); }
   setTimeUI() {
     const k = this.preset(), b = $('#time'), l = this.light; b.innerHTML = k ? TNAME[k] : 'Light'; b.dataset.t = this.engine.night > .6 ? 'eve' : 'day'; b.setAttribute('aria-label', `Light: ${k ? TNAME[k] : 'own setting'}. Change the sun and the lights`); if (!this.sl) return;
-    document.querySelectorAll('#times button').forEach(q => q.setAttribute('aria-pressed', q.dataset.k === k)); for (const [q, , a, z, , unit] of SLIDERS) { const [i, o] = this.sl[q], v = l[q]; i.value = v; i.style.setProperty('--p', (v - a) / (z - a) * 100 + '%'); const t = q === 'az' ? this.side(v) : q === 'alt' && v <= -2 ? 'Set' : q === 'ev' ? (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(1) : v + unit; o.textContent = t; i.setAttribute('aria-valuetext', t); } $('#lreset').disabled = k === 'evening';
+    document.querySelectorAll('#times button').forEach(q => q.setAttribute('aria-pressed', q.dataset.k === k)); for (const [q, , a, z, , unit] of SLIDERS) { const [i, o] = this.sl[q], v = l[q]; i.value = v; i.style.setProperty('--p', (v - a) / (z - a) * 100 + '%'); const t = q === 'az' ? this.side(v) : q === 'alt' && v <= -2 ? 'Set' : q === 'ev' ? (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(1) : v + unit; o.textContent = t; i.setAttribute('aria-valuetext', t); } for (const q of LAMPS) { const w = this.sw[q], on = l[q] > 0; w.setAttribute('aria-checked', on); } $('#lreset').disabled = k === 'evening'; document.querySelectorAll('#quality button').forEach(b => b.setAttribute('aria-pressed', b.dataset.q === this.quality));
   }
   side(a) { return ['Street', 'Street right', 'Parking side', 'Rear right', 'Rear', 'Rear left', 'Left side', 'Street left'][Math.round(((a + 360) % 360) / 45) % 8]; }
   buildLight() {
-    const P = $('#light'), T = el('div', 'seg'); T.id = 'times'; for (const k in TIMES) { const b = el('button', '', TNAME[k]); b.dataset.k = k; b.onclick = () => { this.light = { ...TIMES[k] }; this.relight(true); }; T.append(b); } const G = el('div', 'sliders'); this.sl = {};
-    for (const [k, n, a, b, st] of SLIDERS) { const L = el('label', '', `<span>${n}<output></output></span>`), i = el('input'); Object.assign(i, { type: 'range', min: a, max: b, step: st }); i.oninput = () => { this.light[k] = +i.value; this.relight(); }; i.onchange = () => this.relight(true); L.append(i); G.append(L); this.sl[k] = [i, L.querySelector('output')]; }
-    const r = el('button', '', 'Reset'); r.id = 'lreset'; r.onclick = () => { this.light = { ...TIMES.evening }; this.relight(true); }; G.append(r); P.append(T, G); $('#lclose').onclick = () => this.lightPanel(false); this.setTimeUI();
+    const P = $('#light'), T = el('div', 'seg'); T.id = 'times'; for (const k in TIMES) { const b = el('button', '', TNAME[k]); b.dataset.k = k; b.onclick = () => { this.light = { ...TIMES[k] }; this.relight(true); }; T.append(b); } this.sl = {}; this.sw = {}; const A = el('div', 'lamps'), G = el('div', 'sliders');
+    const slider = ([k, n, a, b, st]) => { const i = el('input'); Object.assign(i, { type: 'range', min: a, max: b, step: st }); i.oninput = () => { this.light[k] = +i.value; this.relight(); }; i.onchange = () => this.relight(true); return i; };
+    for (const d of SLIDERS) {
+      const [k, n] = d, i = slider(d);
+      if (LAMPS.includes(k)) { const r = el('div', 'lamp'), w = el('button', 'sw', `<span>${n}</span><i></i>`), o = el('output'); w.setAttribute('role', 'switch'); i.setAttribute('aria-label', `${n} brightness`); w.onclick = () => { if (this.light[k] > 0) { this.lampWas[k] = this.light[k]; this.light[k] = 0; } else this.light[k] = this.lampWas[k] || 100; this.relight(true); }; r.append(w, i, o); A.append(r); this.sl[k] = [i, o]; this.sw[k] = w; }
+      else { const L = el('label', '', `<span>${n}<output></output></span>`); L.append(i); G.append(L); this.sl[k] = [i, L.querySelector('output')]; }
+    }
+    const r = el('button', '', 'Reset'); r.id = 'lreset'; r.onclick = () => { this.light = { ...TIMES.evening }; this.relight(true); }; G.append(r); const Q = el('div', 'seg'); Q.id = 'quality'; for (const [k, n] of [['high', 'High quality'], ['light', 'Lighter, for slower phones']]) { const b = el('button', '', n); b.dataset.q = k; b.onclick = () => this.setQuality(k, true); Q.append(b); }
+    P.append(T, el('h3', '', 'Lights'), A, el('h3', '', 'Sun, sky and colour'), G, el('h3', '', 'Picture'), Q); $('#lclose').onclick = () => this.lightPanel(false); this.setTimeUI();
+  }
+  async setQuality(q, chosen) {
+    if (chosen) { this.chosen = true; store.set('b2-quality', q); } if (q === this.quality || this.switching) return; this.switching = true; this.quality = q; this.setTimeUI(); if (chosen) this.toast(q === 'high' ? 'Loading the high quality picture.' : 'Switching to the lighter picture.', 6000);
+    await this.engine.setQuality(q); this.engine.resize(innerWidth, innerHeight); this.engine.setLight(this.light); this.reflect(); this.switching = false; this.slow = .016; this.busy = 0; if (chosen) this.toast(q === 'high' ? 'High quality is on.' : 'The lighter picture is on.');
   }
   lightPanel(on = !document.body.classList.contains('lit')) { document.body.classList.toggle('lit', on); $('#time').setAttribute('aria-expanded', on); $('#light').inert = !on; if (on) $('#toast').classList.remove('on'); }
   // while a slider moves only the light itself changes; reflections follow once it rests
   relight(done) {
     this.engine.setLight(this.light); this.setTimeUI(); clearTimeout(this.lt); this.lt = setTimeout(() => this.reflect(), done ? 30 : 260);
-    for (const lv in this.glows || {}) this.glows[lv].material.opacity = (.16 + .34 * this.engine.night) * Math.min(1.6, this.light.lamps / 100);
+    for (const k in this.glows || {}) { const m = this.glows[k]; this.shine(m); if (!this.light[m.userData.zone]) m.visible = false; }
   }
   reflect() {
-    const e = this.engine; e.clearProbes(); this.refreshProbe(); const o = e.probe('out', new V3(13.5, 3.2, 24)); this.outdoor?.traverse(m => m.isMesh && (m.material.envMap = o)); this.walkers?.children.forEach(m => m.material.envMap = o); for (const s of this.spaces.values()) s.build();
-    for (const lv in this.under || {}) { const p = e.probe(lv, new V3(9.6, this.plan.Z[lv] + 1.5, 15)); this.under[lv].traverse(m => m.isMesh && (m.material.envMap = p)); } this.visibility(); this.hash();
+    const e = this.engine; e.clearProbes(); this.refreshProbe(); const o = e.probe('out', new V3(13.5, 3.2, 24)), put = m => { if (m.isMesh && m.material.isMeshStandardMaterial) m.material.envMap = o; }; this.outdoor?.traverse(put); this.walkers?.children.forEach(put); for (const s of this.spaces.values()) s.build();
+    for (const lv in this.under || {}) { const p = e.probe(lv, new V3(9.6, this.plan.Z[lv] + 1.5, 15)); this.under[lv].traverse(m => { if (m.isMesh) m.material.envMap = p; }); } this.visibility(); this.hash();
   }
   collapse(v) { $('#sheet').classList.toggle('min', v); $('#grab').setAttribute('aria-expanded', !v); $('#grab').setAttribute('aria-label', v ? 'Show details' : 'Hide details'); }
-  hash() { const g = this.sel && this.groups.get(this.sel), h = new URLSearchParams(); const pk = this.preset(); if (!pk) h.set('l', SLIDERS.map(([k]) => +this.light[k].toFixed(1)).join(',')); else if (pk !== 'evening') h.set('t', pk); if (g) { const p = this.pref(g.key); h.set('u', g.units.map(u => u.id).join(',')); if (p.set !== 'empty') h.set('f', p.set); if (p.people) h.set('p', p.people); } history.replaceState(null, '', '#' + h.toString().replace(/%2C/g, ',')); }
+  hash() { const g = this.sel && this.groups.get(this.sel), h = new URLSearchParams(); const pk = this.preset(); if (!pk) h.set('l', LINK.map(k => +this.light[k].toFixed(1)).join(',')); else if (pk !== 'evening') h.set('t', pk); if (g) { const p = this.pref(g.key); h.set('u', g.units.map(u => u.id).join(',')); if (p.set !== 'empty') h.set('f', p.set); if (p.people) h.set('p', p.people); } history.replaceState(null, '', '#' + h.toString().replace(/%2C/g, ',')); }
   async share() { this.hash(); const d = { title: document.title, url: location.href }; try { if (navigator.share && this.engine.phone) await navigator.share(d); else { await navigator.clipboard.writeText(d.url); this.toast('Link copied. It opens on this unit.'); } } catch (e) { if (e.name !== 'AbortError') this.toast('Copy the address from your browser to share this unit.'); } }
   panel() {
     const B = $('#body'), g = this.sel && this.groups.get(this.sel); $('#sheet').classList.toggle('floor', !g && !!this.cut); B.innerHTML = ''; B.scrollTop = 0; $('#share').hidden = !g;
@@ -272,12 +289,16 @@ class App {
   wide() { return innerWidth > 820; }
   toast(t, ms = 3200) { const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(this.tt); this.tt = setTimeout(() => e.classList.remove('on'), ms); }
   onResize() { this.engine.resize(innerWidth, innerHeight); if (this.mode === 'over' && this.controls && !this.anim) this.view(this.cut, true); if (this.mode === 'walk') this.fov = innerWidth > innerHeight ? 62 : 74; }
-  exposure(dt) { const e = this.engine, n = e.night, stair = this.p.x < 4.4 && this.p.y > 10.7 && this.p.y < 13.55, inside = this.mode === 'walk' && (this.zoneKey !== 'out' || stair), under = /^B/.test(this.zoneKey || this.cut || ''); const t = (under ? 1.4 : (inside ? 2.0 : this.cut && this.mode === 'over' ? 1.0 : .66) * (1 - n) + (inside ? 1.4 : 1.25) * n) * 2 ** this.light.ev, c = e.renderer.toneMappingExposure, d = t - c; if (Math.abs(d) > .003) { e.renderer.toneMappingExposure = Math.abs(d) < .01 ? t : c + d * Math.min(1, dt * 3.2); e.touch(); } }
+  exposure(dt) { const e = this.engine, n = e.night, stair = this.p.x < 4.4 && this.p.y > 10.7 && this.p.y < 13.55, inside = this.mode === 'walk' && (this.zoneKey !== 'out' || stair), under = /^B/.test(this.zoneKey || this.cut || ''); const t = (under ? 1.4 : (inside ? 2.0 : this.cut && this.mode === 'over' ? 1.0 : .76) * (1 - n) + (inside ? 1.4 : 1.25) * n) * 2 ** this.light.ev, c = e.renderer.toneMappingExposure, d = t - c; if (Math.abs(d) > .003) { e.renderer.toneMappingExposure = Math.abs(d) < .01 ? t : c + d * Math.min(1, dt * 3.2); e.touch(); } }
   frame(t) {
     requestAnimationFrame(q => this.frame(q)); const raw = (t - this.last) / 1000, dt = Math.min(.05, raw), e = this.engine; this.last = t;
     if (this.anim) { const a = this.anim; a.t = Math.min(1, a.t + dt / 1.1); const k = a.t < .5 ? 4 * a.t ** 3 : 1 - (-2 * a.t + 2) ** 3 / 2; e.camera.position.lerpVectors(a.p0, a.p1, k); this.controls.target.lerpVectors(a.q0, a.q1, k); e.camera.fov = a.f0 + (a.f1 - a.f0) * k; e.camera.updateProjectionMatrix(); e.camera.lookAt(this.controls.target); e.touch(); if (a.t === 1) { this.anim = null; this.controls.enabled = this.mode === 'over'; } }
     else if (this.mode === 'walk') this.step(dt); else this.controls.update(); this.doors(dt); this.exposure(dt); if (this.rgT > 0) { this.rgT -= dt * 1.6; this.rg.material.opacity = Math.max(0, this.rgT); this.rg.visible = this.rgT > 0; e.touch(); }
-    if (e.dirty) { e.dirty = false; e.render(); this.placeChips(); this.slow = raw < .25 ? (this.slow || .016) * .93 + raw * .07 : this.slow; if (this.busy = (this.busy || 0) + 1, this.busy > 45 && this.slow > .036 && e.pr > 1 && !this.fixedPR) { e.pr = Math.max(1, e.pr - .25); this.busy = 0; this.slow = .016; e.renderer.setPixelRatio(e.pr); e.renderer.setSize(innerWidth, innerHeight, false); e.touch(); } }
+    if (e.dirty) {
+      e.dirty = false; e.render(); this.placeChips(); this.slow = raw < .25 ? (this.slow || .016) * .93 + raw * .07 : this.slow; this.busy = (this.busy || 0) + 1;
+      // keep it smooth: first fewer pixels, then, unless the visitor chose High quality, the lighter picture
+      if (this.busy > 45 && this.slow > .038 && !this.fixedPR && !this.switching) { this.busy = 0; this.slow = .016; if (e.pr > (e.hq ? 1.25 : 1)) { e.pr = Math.max(e.hq ? 1.25 : 1, e.pr - .25); e.resize(innerWidth, innerHeight); } else if (e.hq && !this.chosen) this.setQuality('light').then(() => this.toast('Switched to the lighter picture to keep it smooth. You can change this under Light.', 5200)); }
+    } else if (e.refining && !this.fixedPR) e.render(false);
   }
 }
 try { const app = window.app = new App(); app.canvas.addEventListener('webglcontextlost', () => location.reload()); document.fonts.load('600 44px Archivo').finally(() => app.start()); }

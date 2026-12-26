@@ -8,7 +8,7 @@ from mats import M, ATLAS, SUNS
 D = pickle.load(open(sys.argv[1], 'rb')); B = sys.argv[2]; OUT = sys.argv[3]; os.makedirs(OUT, exist_ok=True)
 for i, v in enumerate(D['vx']): v['i'] = i
 # The page mixes these itself, so sun, sky and lamps can be turned up and down. Stored as sqrt(value / range).
-RANGE = dict(sky=1., lamps=3., sun=.6); SUN = [f'sun{i}' for i in range(4)]; LUM = np.array([.2126, .7152, .0722], np.float32)
+LAMPS = ('room', 'hall', 'court', 'base'); RANGE = dict(sky=1., lamps=3., sun=.6); SUN = [f'sun{i}' for i in range(4)]; LUM = np.array([.2126, .7152, .0722], np.float32)
 enc8 = lambda a, r: (np.sqrt(np.clip(a / r, 0, 1)) * 255 + .5).astype(np.uint8)
 try:
     import oidn
@@ -44,29 +44,31 @@ stats = {}
 def half(a, n):
     while a.shape[0] > n: a = (a[::2, ::2] + a[1::2, ::2] + a[::2, 1::2] + a[1::2, 1::2]) / 4
     return a
+made = {}; PASSES = lambda lv: ['sky'] + (['base'] if lv[0] == 'B' else ['room', 'hall', 'court']); RK = lambda p: 'sun' if p[:3] == 'sun' else 'sky' if p == 'sky' else 'lamps'
 def level(job):
-    lv, op = job; st = {}; H = ATLAS[lv] // 2; big = {}; fin = {}; save = lambda im, k, q: Image.fromarray(im).save(f'{OUT}/lm_{lv}{op}_{k}.webp', quality=q, method=4)
-    for p in ['sky', 'lamps'] + SUN:
+    lv, op = job; st = {}; H = ATLAS[lv] // 2; big = {}; fin = {}; ok = made.setdefault(lv + op, []); save = lambda im, k, q: Image.fromarray(im).save(f'{OUT}/lm_{lv}{op}_{k}.webp', quality=q, method=5)
+    for p in PASSES(lv) + SUN:
         r = load(lv, p + op)
         if r is None: continue
-        a, m = r; g = a @ LUM; k = p[:3] if p[:3] == 'sun' else p; st[f'{lv}{op}.{p}'] = [round(float(np.percentile(g[m], q)), 3) for q in (5, 50, 95, 99.5)]
+        a, m = r; g = a @ LUM; k = RK(p); st[f'{lv}{op}.{p}'] = [round(float(np.percentile(g[m], q)), 3) for q in (5, 50, 95, 99.5)]
         if k == 'sun': i = int(p[3]); T = big.setdefault('sun', np.zeros((2 * H, 2 * H), np.uint8)); T[(i // 2) * H:(i // 2 + 1) * H, (i % 2) * H:(i % 2 + 1) * H] = enc8(half(g, H), RANGE[k])
-        else: save(enc8(g, RANGE[k]), p, 92)
+        elif np.percentile(g[m], 99.8) > .004: q = 'room' if p == 'base' else p; ok.append(q); save(enc8(g, RANGE[k]), q, 95)
+        else: continue
         fin[p] = half(a, H)
-    if 'sun' in big: save(big['sun'], 'sun', 90)
+    if 'sun' in big: save(big['sun'], 'sun', 93)
     if fin:         # colour that light picks up from the walls and floors around, as a tint
-        a = sum(v * (.6 if k == 'lamps' else 1) for k, v in fin.items()) + .002; t = a / np.maximum(a @ LUM, 1e-5)[..., None]; save((np.clip(t / 2, 0, 1) * 255 + .5).astype(np.uint8), 'tint', 88)
+        a = sum(v * (.6 if RK(k) == 'lamps' else 1) for k, v in fin.items()) + .002; t = a / np.maximum(a @ LUM, 1e-5)[..., None]; save((np.clip(t / 2, 0, 1) * 255 + .5).astype(np.uint8), 'tint', 90)
     return st
 from multiprocessing.pool import ThreadPool
-for r in ThreadPool(4).imap_unordered(level, [(l, o) for l in (sys.argv[4].split(',') if len(sys.argv) > 4 else ATLAS) for o in ('', '-open') if any(os.path.exists(f'{B}/{l}.{p}{o}.npy') for p in ['sky', 'lamps'])]): stats.update(r)
+for r in ThreadPool(4).imap_unordered(level, [(l, o) for l in (sys.argv[4].split(',') if len(sys.argv) > 4 else ATLAS) for o in ('', '-open') if any(os.path.exists(f'{B}/{l}.{p}{o}.npy') for p in ['sky', 'room', 'base'])]): stats.update(r)
 print(json.dumps(stats))
 # ---- vertex light
 VL = {}
-for p in ['sky', 'lamps'] + SUN:
+for p in ['sky', 'room', 'hall', 'court', 'base'] + SUN:
     fn = f'{B}/vx.{p}.pkl'
     if os.path.exists(fn): VL[p] = pickle.load(open(fn, 'rb'))
 def vlight(i, n):
-    a = [enc8(VL[p][i] @ LUM, RANGE[p[:3] if p[:3] == 'sun' else p]) if p in VL else np.zeros(n, np.uint8) for p in ['sky', 'lamps'] + SUN]
+    a = [enc8(VL[p][i] @ LUM, RANGE[RK(p)]) if p in VL else np.zeros(n, np.uint8) for p in (['sky', 'base', '-', '-'] if D['vx'][i]['lv'][0] == 'B' else ['sky', 'room', 'hall', 'court']) + SUN]
     if D['vx'][i]['lv'][0] == 'B': a[1] = np.maximum(a[1], 58)      # pipes and light fittings sit in their own shadow
     return np.column_stack(a)
 # ---- glb writer
@@ -148,10 +150,10 @@ for lv in ATLAS:
     for f in D['faces']:
         if f['lv'] == lv: G[(f['grp'], f['mat'], f['own'])].append(f)
     for (grp, m, own), L in sorted(G.items()):
-        V, N, U, W, I = [], [], [], [], []; b = 0
+        V, N, U, W, I, Ed = [], [], [], [], [], []; b = 0
         for f in L:
-            V.append(view(tuck(f))); N.append(np.tile(np.array(f['n'], float)[[0, 2, 1]], (len(f['P']), 1))); U.append(f['st'] * [1, -1] / M[m][1]); W.append(f['lm']); I.append(f['T'] + b); b += len(f['P'])
-        g.mesh(f'lm/{lv}/{grp}/{own}', m, np.concatenate(I).ravel(), dict(POSITION=np.concatenate(V), NORMAL=np.concatenate(N), TEXCOORD_0=np.concatenate(U), TEXCOORD_1=np.concatenate(W)))
+            V.append(view(tuck(f))); N.append(np.tile(np.array(f['n'], float)[[0, 2, 1]], (len(f['P']), 1))); U.append(f['st'] * [1, -1] / M[m][1]); W.append(f['lm']); I.append(f['T'] + b); b += len(f['P']); lo, hi = f['bb']; fr = np.array(f['free'], bool); Ed.append(np.where(fr, np.column_stack([f['st'][:, 0] - lo[0], hi[0] - f['st'][:, 0], f['st'][:, 1] - lo[1], hi[1] - f['st'][:, 1]]), 9.))
+        g.mesh(f'lm/{lv}/{grp}/{own}', m, np.concatenate(I).ravel(), dict(POSITION=np.concatenate(V), NORMAL=np.concatenate(N), TEXCOORD_0=np.concatenate(U), TEXCOORD_1=np.concatenate(W), _EDGE=np.concatenate(Ed)))
     G = defaultdict(list)
     for v in D['vx']:
         if v['lv'] == lv: G[(v['grp'], v['mat'])].append(v)
@@ -169,8 +171,8 @@ for lv in ATLAS:
                     ix = T.ravel(); P = P[ix]; c = [q[ix] for q in c]; n = np.repeat(fn, 3, 0); T = np.arange(len(ix)).reshape(-1, 3)
             n = n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
             V.append(P); N.append(n); I.append(T + b); C0.append(c[0]); b += len(P)
-        C = np.concatenate(C0); one = np.full((b, 1), 255, np.uint8)
-        g.mesh(f'vx/{lv}/{grp}/', m, np.concatenate(I).ravel(), dict(POSITION=np.concatenate(V), NORMAL=np.concatenate(N), COLOR_0=np.hstack([C[:, :3], one]), COLOR_1=np.hstack([C[:, 3:], one])))
+        C = np.concatenate(C0)
+        g.mesh(f'vx/{lv}/{grp}/', m, np.concatenate(I).ravel(), dict(POSITION=np.concatenate(V), NORMAL=np.concatenate(N), COLOR_0=C[:, :4].copy(), COLOR_1=C[:, 4:].copy()))
     G = defaultdict(list)
     for q in D['glass']:
         if q['lv'] == lv: G[q['grp']].append(q)
@@ -178,6 +180,6 @@ for lv in ATLAS:
         V = np.concatenate([view(q['pts']) for q in L]); n = np.cross(V[1::4] - V[0::4], V[3::4] - V[0::4]); n /= np.linalg.norm(n, axis=1, keepdims=True); I = (np.arange(len(L))[:, None] * 4 + [0, 1, 2, 0, 2, 3]).ravel()
         g.mesh(f'gl/{lv}/{grp}/', 'glass', I, dict(POSITION=V, NORMAL=np.repeat(n, 4, 0)))
     g.save(f'{OUT}/raw_{lv}.glb')
-J = {k: D[k] for k in ('units', 'parts', 'doors', 'obst', 'floors', 'labels', 'bays', 'trees', 'plants', 'bikes', 'bcars', 'Z')}
-J['lamps'] = [dict(lv=l['lv'], x=round(l['x'], 2), y=round(l['y'], 2), z=round(l['z'], 2)) for l in D['lampdefs'] if l['kind'] != 'tube' and l['lv'][0] != 'B']; J['zones'] = D.get('zones', []); J['range'] = RANGE; J['suns'] = SUNS; J['mats'] = {k: v[0] for k, v in M.items()}
+J = {k: D[k] for k in ('units', 'parts', 'doors', 'obst', 'floors', 'labels', 'bays', 'trees', 'ctrees', 'plants', 'bikes', 'bcars', 'Z')}
+J['lamps'] = [dict(lv=l['lv'], x=round(l['x'], 2), y=round(l['y'], 2), z=round(l['z'], 2), zone=l['zone']) for l in D['lampdefs'] if l['kind'] not in ('tube', 'strip') and l['lv'][0] != 'B']; J['zones'] = D.get('zones', []); J['range'] = RANGE; J['lm'] = made; J['suns'] = SUNS; J['mats'] = {k: v[0] for k, v in M.items()}
 json.dump(J, open(f'{OUT}/plan.json', 'w'), separators=(',', ':'), default=lambda o: float(o))

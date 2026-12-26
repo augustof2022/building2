@@ -12,7 +12,7 @@ const ITEMS = {
 export const SETS = { empty: 'Empty', shop: 'Shop', cafe: 'Café', office: 'Office', gym: 'Gym' };
 const models = {}; const model = f => models[f] ||= loadGLB(f).then(d => flatten(d.scene));
 
-let blob; function blobTexture() { if (blob) return blob; const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d'), im = g.createImageData(128, 128); for (let y = 0; y < 128; y++) for (let x = 0; x < 128; x++) { const f = v => { const t = Math.min(1, Math.max(0, (1 - Math.abs(v / 63.5 - 1)) / .42)); return t * t * (3 - 2 * t); }; im.data[(y * 128 + x) * 4 + 3] = 255 * f(x) * f(y); } g.putImageData(im, 0, 0); return blob = new THREE.CanvasTexture(c); }
+let blob; export function blobTexture() { if (blob) return blob; const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d'), im = g.createImageData(128, 128); for (let y = 0; y < 128; y++) for (let x = 0; x < 128; x++) { const f = v => { const t = Math.min(1, Math.max(0, (1 - Math.abs(v / 63.5 - 1)) / .42)); return t * t * (3 - 2 * t); }; im.data[(y * 128 + x) * 4 + 3] = 255 * f(x) * f(y); } g.putImageData(im, 0, 0); return blob = new THREE.CanvasTexture(c); }
 
 export class Space {
   constructor(app, group) { this.app = app; this.group = group; this.root = new THREE.Group(); this.root.userData.noProbe = true; this.items = []; this.people = []; app.engine.scene.add(this.root); }
@@ -60,7 +60,7 @@ export class Space {
       if (seats.length && want.length % 3 !== 2) { const s = seats.splice(Math.floor(seed(want.length + 5) * seats.length), 1)[0]; want.push({ x: s.x, y: s.y, f: s.f, m: 8 + want.length % 4, sit: 1, h: s.h }); continue; }
       tries++; const x = b.min.x + seed(tries * 2 + 1) * (b.max.x - b.min.x), y = b.min.z + seed(tries * 2 + 2) * (b.max.z - b.min.z), gap = tries < 1500 ? 1.15 : tries < 3000 ? .8 : .6;
       if (!this.free(x, y, .5, .5, 0, .22) || (this.group.entry && Math.hypot(this.group.entry[0] - x, this.group.entry[1] - y) < 2.2) || (this.app.mode === 'walk' && Math.abs(this.app.p.z - this.group.z) < 1 && Math.hypot(this.app.p.x - x, this.app.p.y - y) < 1.5) || want.some(q => Math.hypot(q.x - x, q.y - y) < gap)) continue;
-      const pal = want.find(q => !q.sit && !q.pal && Math.hypot(q.x - x, q.y - y) < 2.2); const p = { x, y, f: seed(tries + 50) * 6.28, m: i++ % 8 }; if (pal) { p.f = Math.atan2(pal.x - x, pal.y - y); pal.f = p.f + Math.PI; p.pal = pal.pal = 1; } want.push(p);
+      const pal = want.find(q => !q.sit && !q.pal && Math.hypot(q.x - x, q.y - y) < 2.2); const p = { x, y, f: seed(tries + 50) * 6.28, m: [1, 0, 4, 5, 7, 2, 3, 6][i++ % 8] }; if (pal) { p.f = Math.atan2(pal.x - x, pal.y - y); pal.f = p.f + Math.PI; p.pal = pal.pal = 1; } want.push(p);
     }
     this.keep = kept; this.people = want; return want.length;
   }
@@ -70,7 +70,7 @@ export class Space {
     for (const p of this.people) (by['people/p' + p.m] ||= []).push({ x: p.x, y: p.y, r: p.f, h: p.sit ? p.h : 0 });
     for (const k in by) by[k].person = k.startsWith('people'); const L = await Promise.all(Object.entries(by).map(async ([f, at]) => [await model(f + '.glb'), at])); if (token !== this.token) return; this.clearMeshes();
     const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), Y = new THREE.Vector3(0, 1, 0), P = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
-    for (const [parts, at] of L) for (const { geometry, material } of parts) { const m = new THREE.InstancedMesh(geometry, e.dynMaterial(material, probe, at.person ? 2.1 : 1.5), at.length); m.castShadow = m.receiveShadow = true; e.shadowDirty = true; at.forEach((a, i) => m.setMatrixAt(i, M.compose(P.set(a.x, z + a.h + .002, a.y), Q.setFromAxisAngle(Y, a.r), one))); m.frustumCulled = false; this.root.add(m); }
+    for (const [parts, at] of L) for (const { geometry, material } of parts) { const m = new THREE.InstancedMesh(geometry, e.dynMaterial(material, probe, at.person ? 1.6 : 1.35, [at.person ? .15 : .05, 0, 0]), at.length); m.castShadow = m.receiveShadow = true; e.shadowDirty = true; at.forEach((a, i) => m.setMatrixAt(i, M.compose(P.set(a.x, z + a.h + .002, a.y), Q.setFromAxisAngle(Y, a.r), one))); m.frustumCulled = false; this.root.add(m); }
     const sh = [...this.items.filter(i => !i.air).map(i => [i.x, i.y, -i.r, i.w * 1.28 + .12, i.d * 1.28 + .12]), ...this.people.map(p => p.sit ? [p.x, p.y, p.f, .6, .8] : [p.x, p.y, p.f, .78, .62])];
     if (sh.length) { const g = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), m = new THREE.InstancedMesh(g, new THREE.MeshBasicMaterial({ map: blobTexture(), transparent: true, opacity: .5, color: 0x0a0806, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), sh.length); sh.forEach((a, i) => m.setMatrixAt(i, M.compose(P.set(a[0], z + .006, a[1]), Q.setFromAxisAngle(Y, a[2]), new THREE.Vector3(a[3], 1, a[4])))); m.frustumCulled = false; m.renderOrder = 1; this.root.add(m); }
     // walkers cannot pass through furniture

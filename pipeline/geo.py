@@ -31,6 +31,7 @@ units, parts, doors, obst, floors, lamps, zones, labels = [], [], [], [], [], []
 def face(lv, grp, mat, pts, n, dens=1.0):
     faces.append(dict(lv=lv, grp=grp, mat=mat, pts=[tuple(map(float, p)) for p in pts], n=n, dens=dens))
 
+BACK = Polygon([(-1, yr(-1) + .06), (25, yr(25) + .06), (25, 60), (-1, 60)])      # inside of the rear property line
 def flat(lv, grp, mat, poly, z, up=True, dens=1.0):
     if isinstance(poly, (list, tuple)): poly = Polygon(poly)
     if poly.is_empty: return
@@ -62,7 +63,7 @@ def box(lv, grp, x0, y0, x1, y1, z0, z1, mat, N=0, S=0, E=0, W=0, T=None, B=None
 def vmesh(lv, grp, mat, V, F, smooth=False):
     vx.append(dict(lv=lv, grp=grp, mat=mat, v=[tuple(map(float, p)) for p in V], f=F, smooth=smooth))
 
-def bar(lv, grp, mat, a, b, w, h, up=(0, 0, 1), step=0.7):
+def bar(lv, grp, mat, a, b, w, h, up=(0, 0, 1), step=0.7, bev=0):
     """Rectangular bar from a to b, cut along its length so vertex light has detail."""
     d = [b[i] - a[i] for i in range(3)]; L = math.sqrt(sum(c * c for c in d))
     if L < 1e-5: return
@@ -71,10 +72,11 @@ def bar(lv, grp, mat, a, b, w, h, up=(0, 0, 1), step=0.7):
     s = (t[1] * up[2] - t[2] * up[1], t[2] * up[0] - t[0] * up[2], t[0] * up[1] - t[1] * up[0])
     k = math.sqrt(sum(c * c for c in s)); s = [c / k for c in s]
     u = (s[1] * t[2] - s[2] * t[1], s[2] * t[0] - s[0] * t[2], s[0] * t[1] - s[1] * t[0])
-    n = max(1, int(L / step)); V = []; F = []
-    for q in range(4):
+    n = max(1, int(L / step)); V = []; F = []; e, k_ = 1 - 2 * bev / w, 1 - 2 * bev / h
+    O = [(-1, -1), (1, -1), (1, 1), (-1, 1)] if not bev else [(-e, -1), (e, -1), (1, -k_), (1, k_), (e, 1), (-e, 1), (-1, k_), (-1, -k_)]
+    for q in range(len(O)):
         base = len(V)
-        c0 = [(-1, -1), (1, -1), (1, 1), (-1, 1)][q]; c1 = [(-1, -1), (1, -1), (1, 1), (-1, 1)][(q + 1) % 4]
+        c0 = O[q]; c1 = O[(q + 1) % len(O)]
         for i in range(n + 1):
             for c in (c0, c1):
                 V.append([a[j] + d[j] * i / n + s[j] * c[0] * w / 2 + u[j] * c[1] * h / 2 for j in range(3)])
@@ -82,9 +84,9 @@ def bar(lv, grp, mat, a, b, w, h, up=(0, 0, 1), step=0.7):
             o = base + 2 * i; F.append((o, o + 1, o + 3, o + 2))
     for e in (0, 1):
         base = len(V)
-        for c in [(-1, -1), (1, -1), (1, 1), (-1, 1)]:
+        for c in O:
             V.append([(b if e else a)[j] + s[j] * c[0] * w / 2 + u[j] * c[1] * h / 2 for j in range(3)])
-        F.append((base, base + 1, base + 2, base + 3) if e else (base + 3, base + 2, base + 1, base))
+        i_ = tuple(range(base, base + len(O))); F.append(i_ if e else i_[::-1])
     vmesh(lv, grp, mat, V, F)
 
 def vbox(lv, grp, mat, x0, y0, z0, x1, y1, z1):
@@ -121,15 +123,28 @@ def walk(poly, z, slope=None):
                            holes=[[[round(a, 3), round(b, 3)] for a, b in r.coords[:-1]] for r in g.interiors],
                            z=z, **({'s': slope} if slope else {})))
 
-def lamp(lv, x, y, z, power, kind='spot', size=.12):
-    lamps.append(dict(lv=lv, x=x, y=y, z=z, power=power, kind=kind, size=size))
-def downlight(lv, x, y, z, power, r=.075):
+def zone_of(lv, zone): return zone or ('base' if lv[0] == 'B' else 'court' if lv == 'S' else 'hall')
+def lamp(lv, x, y, z, power, kind='spot', size=.12, zone=None, **k):
+    lamps.append(dict(lv=lv, x=x, y=y, z=z, power=power, kind=kind, size=size, zone=zone_of(lv, zone), **k))
+def downlight(lv, x, y, z, power, r=.075, zone=None):
     lathe(lv, 'ceil', 'trim', (x, y, z), [(r + .018, 0), (r + .018, -.008), (r, -.008), (r - .008, .0)], 18)
-    lathe(lv, 'ceil', 'lamp', (x, y, z - .002), [(r - .006, 0), (.001, 0)][::-1], 18)
-    lamp(lv, x, y, z - .02, power, 'spot', r)
+    lathe(lv, 'ceil', 'lamp:' + zone_of(lv, zone), (x, y, z - .002), [(r - .006, 0), (.001, 0)][::-1], 18)
+    lamp(lv, x, y, z - .02, power, 'spot', r, zone)
+
+def coping(lv, a, b, c, d, z, h=.05):
+    """Metal cap on a free wall top, 3 cm over each face."""
+    P = [a, b, c, d]; prism(lv, 'body', P, z, z + h, 'metalcap', top='metalcap', bot='metalcap', dens=.5, solid=False)
+    solids.append((Polygon(P).buffer(-.031, join_style=2), z - .02, z + h - .004, 'body'))
+def downpipe(lv, x, y, nx, ny, z0, z1, r=.05):
+    """Rain pipe with brackets, standing off a wall that faces (nx, ny)."""
+    c = (x + nx * (r + .03), y + ny * (r + .03)); n = max(2, int((z1 - z0) / 1.5))
+    lathe(lv, 'body', 'pipe', (*c, z0), [(r, (z1 - z0) * k / n) for k in range(n + 1)], 14)
+    for k in range(int((z1 - z0) / 1.8) + 1): q = z0 + .4 + 1.8 * k; q < z1 and lathe(lv, 'body', 'pipe', (*c, q), [(r, 0), (r + .012, 0), (r + .012, .05), (r, .05)], 14)
 
 # ---------------------------------------------------------------- building parts
 def column(lv, x, y, z0, z1, s=CT, mat='white', ang=0, obs=True, dens=1.0):
+    if abs(x - (xo(y) - .225)) < .01: ang = -math.atan(.0705); x = xo(y) - .04 - s / 2 / math.cos(ang)
+    elif abs(x - .225) < .001: x = .04 + s / 2
     p = [(-s / 2, -s / 2), (s / 2, -s / 2), (s / 2, s / 2), (-s / 2, s / 2)]
     c, d = math.cos(ang), math.sin(ang); p = [(x + a * c - b * d, y + a * d + b * c) for a, b in p]
     prism(lv, 'body', p, z0, z1, mat, top='cap', dens=dens)
@@ -181,7 +196,7 @@ def railing(lv, pts, z, h=1.08, zs=None, obs=True, grp='body', step=1.25):
         for k in range(n + 1):
             p = P(k); post(lv, grp, 'black', p, t, .035, .05, p[2], p[2] + h)
         for zz, hh in ((h, .045), (.1, .03)):
-            bar(lv, grp, 'black', (*a, za + zz), (*b, zb + zz), .055 if zz == h else .03, hh)
+            bar(lv, grp, 'black', (*a, za + zz), (*b, zb + zz), .055 if zz == h else .03, hh, bev=.008 if zz == h else 0)
         for k in range(n):
             p, q = P(k), P(k + 1); g = .03
             p2 = (p[0] + t[0] * g, p[1] + t[1] * g); q2 = (q[0] - t[0] * g, q[1] - t[1] * g)
@@ -210,7 +225,7 @@ def screen(lv, x0, y0, x1, y1, z0, z1):
                         if p[1] > hi: f = (hi - p[1]) / (q[1] - p[1]); return [p[0] + (q[0] - p[0]) * f, hi]
                         return p
                     p, q = cl(p, q), cl(q, p)
-                    bar(lv, 'body', 'corten', P(*p), P(*q), .03, .045, up=(0, 0, 1), step=9)
+                    bar(lv, 'body', 'corten', P(*p), P(*q), .03, .045, up=(0, 0, 1), step=.3, bev=.005)
             z += st
     orect(lv, min(x0, x1) - .05, min(y0, y1) - .05, max(x0, x1) + .05, max(y0, y1) + .05, z0, z1)
     for s in (L * .25, L * .75):
@@ -283,8 +298,8 @@ def unit(id, name, lv, poly, toilet=None, floor='tile', desc='', use='', lights=
         for j in range(ny):
             p = Point(x0 + (x1 - x0) * (i + .5) / nx, y0 + (y1 - y0) * (j + .5) / ny)
             if room.buffer(-.35).contains(p): pts.append(p)
-    for p in pts: downlight(lv, p.x, p.y, z + CH, 88)
-    if toilet: cx, cy = tb.centroid.coords[0]; downlight(lv, cx + .2, cy, z + CH, 45)
+    for p in pts: downlight(lv, p.x, p.y, z + CH, 88, zone='room')
+    if toilet: cx, cy = tb.centroid.coords[0]; downlight(lv, cx + .2, cy, z + CH, 45, zone='room')
     n = max(1, round(room.area / 45)); c = room.representative_point()
     cc = room.centroid
     long_x = (x1 - x0) > (y1 - y0)
@@ -421,7 +436,7 @@ def core_stair(lv0, z0, z1):
     orect(lv0, 1.4, 12.07, 4.4, 12.17, z0, z1 - .3)
     h = .9
     for (xa, za, xb, zb, y) in ((4.35, z0 + r, 1.45, zl, 12.03), (1.45, zl + r, 4.35, z1, 12.21)):
-        bar(lv0, 'body', 'chrome', (xa, y, za + h), (xb, y, zb + h), .04, .04, step=.5)
+        bar(lv0, 'body', 'black', (xa, y, za + h), (xb, y, zb + h), .042, .042, step=.4, bev=.012); [bar(lv0, 'body', 'black', (xa + (xb - xa) * f_, y, za + (zb - za) * f_ + h - .02), (xa + (xb - xa) * f_, 12.07 if y < 12.1 else 12.17, za + (zb - za) * f_ + h - .07), .012, .012, step=9) for f_ in (.08, .5, .92)]
     lamp(lv0, .9, 12.1, min(z1 - .5, zl + 2.3), 34, 'spot', .1)
     tube_light(lv0, 2.7, 10.8, z0 + 3.0); tube_light(lv0, 2.7, 13.45, zl + 2.75)
 
@@ -475,7 +490,9 @@ def build():
             for y in (6.9, 8.9): downlight(lv, 8.9, y, z, pw)
     # ------------------------------------------------ outer shell faces
     zt = 13.0
-    prism('S', 'shell', [(0, 0), (.2, 0), (.2, 35.5), (0, 35.5)], .0, 1.2, 'extgrey', {1: None, 0: None}, dens=.35)
+    prism('S', 'shell', [(0, 0), (.2, 0), (.2, 35.5), (0, 35.5)], -.3, 1.2, 'extgrey', {1: None, 0: None}, dens=.35)
+    prism('S', 'shell', [(0, 0), (19.5, 2.27), (19.5, 2.47), (0, .2)], -.3, 1.5, 'extgrey', {2: None, 3: None, 1: None}, dens=.35)
+    prism('S', 'shell', [(19.5, 2.27), (xo(12.5), 12.5), (xr(12.5), 12.5), (19.3, 2.47)], -.3, 1.2, 'extwhite', {1: None, 2: None, 3: None}, dens=.35)
     for lv, z0, z1 in (('G', 1.2, 4.8), ('L2', 4.8, 8.3), ('L3', 8.3, 11.65), ('R', 11.65, 13.0)):
         face(lv, 'body', 'extgrey', [(0, 0, z0), (0, 35.5, z0), (0, 35.5, z1), (0, 0, z1)], (-1, 0, 0), .3)
         solids.append((sbox(0, 0, .2, 35.5), z0, z1, 'body'))
@@ -490,6 +507,7 @@ def build():
     # ------------------------------------------------ GROUND
     lv = 'G'; z = Z['G']
     left_wing(lv, ['U1', 'U2', 'U3', 'U4'], [(28.775, 30.2), (27.2, 28.625), (18.775, 20.35), (17.05, 18.625)])
+    flat(lv, 'body', 'concfloor', Polygon([(.1, .05), (4.2, yr(4.2) + .06), (4.2, .95), (.1, .95)]), 1.503); prism(lv, 'body', [(.03, .01), (4.2, yr(4.2) + .02), (4.2, yr(4.2) + .14), (.03, .13)], 1.5, 1.62, 'extgrey', {1: None, 3: None}, top='metalcap', dens=.5)
     unit('U5', 'Unit 5', lv, [(.2, 1.03), (4.2, 1.03), (4.2, yr(4.2) + .2), (14.05, yr(14.05) + .2), (14.05, 10.55), (4.45, 10.55), (4.45, 10.475), (.2, 10.475)], (.2, 1.03, 2.7, 2.43), front='S')
     toilet_left(lv, 1.03, 2.43, 'S'); awall(lv, 2.43, 10.475, z, z + CH)
     wallbox(lv, .2, .9, 4.2, 1.03, z, z + CH, 'paint', N='extgrey'); rearwall(lv, 4.2, 14.05, z, z + CH)
@@ -556,6 +574,8 @@ def build():
             bar(S, 'body', 'dark', (x + .27, y0, zt_ + .001), (x + .27, y1, zt_ + .001), .03, .004)
         face(S, 'body', 'steptile', [(9.8, y1, 1.35), (9.8, y0, 1.35), (9.8, y0, 1.5), (9.8, y1, 1.5)], (1, 0, 0))
         walk(sbox(9.79, y0, 10.72, y1), 0, [9.8, 0, 1.5, 10.7, 0, .9])
+        for k in range(1, 4):
+            x = 9.8 + .3 * (k - 1); zz = 1.5 - .15 * (k - 1); bar(S, 'body', 'lamp:court', (x + .004, y0 + .1, zz - .03), (x + .004, y1 - .1, zz - .03), .008, .014); lamps.append(dict(lv=S, x=x + .02, y=(y0 + y1) / 2, z=zz - .035, power=9, kind='strip', size=y1 - y0 - .2, axis='y', zone='court'))
     plants = []
     for y0, y1 in ((18.75, 23.65), (28.75, 33.7)):
         zt_ = 1.86; w = .08
@@ -695,6 +715,10 @@ def build():
     prism(lv, 'body', [(0, 0), (19.5, 2.27), (19.5, 2.47), (0, .2)], 11.65, 13.05, 'extgrey', top='extgrey', dens=.3)
     flat(lv, 'body', 'extgrey', sbox(0, 0, .2, 35.5), 13.0, dens=.3); face(lv, 'body', 'extgrey', [(.2, 35.5, z), (.2, .2, z), (.2, .2, 13), (.2, 35.5, 13)], (1, 0, 0), .3)
     flat(lv, 'body', 'extwhite', [(xr(2.4), 2.4), (xo(2.4), 2.4), (xo(12.5), 12.5), (xr(12.5), 12.5)], 13.0, dens=.3); rwall(lv, 2.4, 12.5, z, 13.0, 'extwhite', .3)
+    t_ = 13.0; coping('R', (-.03, 0), (.23, 0), (.23, 35.53), (-.03, 35.53), t_); coping('R', (xr(2.3) - .03, 2.44), (xo(2.27) + .03, 2.27), (xo(12.5) + .03, 12.53), (xr(12.5) - .03, 12.53), t_)
+    coping('R', (.2, -.01), (19.53, 2.24), (19.53, 2.5), (.2, .254), 13.05)
+    for y in (4.6, 11.9): downpipe('S', xo(y), y, .9975, -.0703, -.05, 12.95)
+    for x in (9.9, 5.6): downpipe('S', x, yr(x), .1156, -.9933, -.05, 11.6)
     # rear outside faces above and between floors
     for lv2, z0, z1 in (('G', 4.5, 4.8), ('L2', 8.15, 8.3)):
         prism(lv2, 'ceil', [(0, 0), (19.5, 2.27), (19.5, 2.47), (0, .2)], z0, z1, 'extgrey', {2: 'extwhite'}, bot='extwhite', dens=.25, solid=False)
@@ -737,11 +761,12 @@ def build():
     for k in range(7): bar(S, 'body', 'grille', (.5, 42.02, .5 + k * .3), (3.25, 42.02, .5 + k * .3), .03, .26)
     orect(S, .2, 37.4, 3.55, 42.1, -1, 3)
     # left boundary wall in front, right boundary wall with columns
-    prism(S, 'body', [(0, 35.5), (.2, 35.5), (.2, 42.1), (0, 42.1)], 0, 3.1, 'extwhite', top='extwhite', dens=.7); orect(S, -.2, 35.5, .2, 42.1, -3, 3)
+    prism(S, 'body', [(0, 35.5), (.2, 35.5), (.2, 42.1), (0, 42.1)], -.3, 3.1, 'extwhite', {0: None}, dens=.7); coping(S, (-.03, 35.5), (.23, 35.5), (.23, 42.13), (-.03, 42.13), 3.1); orect(S, -.2, 35.5, .2, 42.1, -3, 3)
     ys = [12.5, 18.7, 23.7, 28.7, 33.7, 38.2, 42.95]
     for y0, y1 in zip(ys, ys[1:]):
         H = 3.3 if y0 < 38 else 2.4
-        prism(S, 'body', [(xr(y0), y0), (xo(y0), y0), (xo(y1), y1), (xr(y1), y1)], 0, H, 'extwhite', top='extwhite', dens=.8)
+        prism(S, 'body', [(xr(y0), y0), (xo(y0), y0), (xo(y1), y1), (xr(y1), y1)], -.3, H, 'extwhite', {0: None, 2: 'extwhite' if y1 > 42 or (y0 < 38 < y1 + .5) else None}, top=None, dens=.8)
+        coping(S, (xr(y0) - .03, y0), (xo(y0) + .03, y0), (xo(y1) + .03, y1), (xr(y1) - .03, y1), H)
         obstacle(S, [(xr(y0), y0), (xo(y0) + .3, y0), (xo(y1) + .3, y1), (xr(y1), y1)], -1, H)
     for k in (5, 6, 7): column(S, xo(GY[k]) - .225, GY[k], .9, 3.4, mat='extwhite')
     for y in (15.9, 21.2, 26.2, 31.2, 36.0):
@@ -761,23 +786,102 @@ def build():
     face(S, 'body', 'concrete', [(-40, 44.2, -.12), (60, 47.2, -.12), (60, 47.2, 0), (-40, 44.2, 0)], (-.03, 1, 0), .1)
     walk([(-20, 42.0), (3.75, 42.2), (8.4, 42.4), (22, 42.6), (42, 43.6), (42, 46.6), (-20, 44.8)], 0); walk([(-20, 44.2), (42, 46), (42, 55), (-20, 53)], -.12)
     gr = Polygon([(-60, -40), (80, -40), (80, 61), (-60, 57)]).difference(unary_union([Polygon([(0, 0), (19.5, 2.27), (22.3, 43), (0, 42.1)]), Polygon([(-60, 42.0), (3.6, 42.2), (80, 44.8), (80, 62), (-60, 58)])]))
-    flat(S, 'body', 'grass', gr, -.02, dens=.08)
+    flat(S, 'body', 'grass', gr.intersection(sbox(-70, -7, 90, 80)), -.02, dens=.08); q = math.hypot(1, .38)
+    for i in range(8):          # hillside down towards the city
+        xa = -60 + 17.5 * i; face(S, 'body', 'grass', [(xa, -7, hill(-7)), (xa + 17.5, -7, hill(-7)), (xa + 17.5, -40, hill(-40)), (xa, -40, hill(-40))], (0, -.38 / q, 1 / q), .06)
     for i in range(18):
         a = (-30 + i * 4.2, 49 + i * .11); face(S, 'body', 'line', [(a[0], a[1], -.114), (a[0] + 2, a[1] + .05, -.114), (a[0] + 2, a[1] + .19, -.114), (a[0], a[1] + .14, -.114)], (0, 0, 1), .1)
     # neighbours. the maroon wall on the left follows the render
-    for r, H, m in (((-13, 1, -.12, 36), 13.6, 'maroon'), ((-15, 38.5, -4, 41.2), 3.2, 'extwhite'), ((24.5, 1, 39, 20), 6.4, 'ctx1'), ((25.6, 24, 40, 40), 4.2, 'ctx2'), ((-14, -26, 6, -6), 8, 'ctx2'), ((9, -24, 30, -7), 5.4, 'ctx1'),
-                    ((-34, 62, -14, 76), 9, 'ctx1'), ((-10, 63, 8, 78), 6, 'ctx2'), ((12, 64, 28, 80), 11, 'ctx1'), ((33, 66, 54, 80), 7, 'ctx2'), ((-40, 5, -17, 38), 7, 'ctx2'), ((44, 5, 60, 38), 9, 'ctx1')):
-        x0, y0, x1, y1 = r; box(S, 'ctx', x0, y0, x1, y1, -.1, H, m, T='roofdeck', dens=.14 if m != 'maroon' else .3)
-        if m.startswith('ctx'): box(S, 'ctx', x0 - .4, y0 - .4, x1 + .4, y1 + .4, H, H + .35, 'fascia', T='roofdeck', dens=.05); flat(S, 'ctx', 'fascia', sbox(x0 - .4, y0 - .4, x1 + .4, y1 + .4).difference(sbox(x0, y0, x1, y1)), H, False, .05)
+    box(S, 'ctx', -13, 1, -.12, 36, -.3, 13.6, 'maroon', T='roofdeck', dens=.3); prism(S, 'ctx', [(-13.04, .96), (-.09, .96), (-.09, 36.04), (-13.04, 36.04)], 13.6, 13.7, 'metalcap', top='roofdeck', bot='metalcap', dens=.1)
+    box(S, 'ctx', -15, 38.5, -4, 41.2, -.1, 3.2, 'extwhite', T='roofdeck', dens=.14)
+    context()
     # ------------------------------------------------ BASEMENTS
     basements(rampL, rampR, plants)
     # walking sideways off the site is closed off by simple limits
     for r in ((-21, 40, -20, 60), (42, 40, 43, 60), (-21, 55, 43, 56), (-20, 41.4, -.1, 41.9), (22.6, 41.6, 43, 42.2)): orect(S, *r, -2, 4)
-    return dict(units=units, parts=parts, doors=doors, obst=obst, floors=floors, labels=labels, bays=bays, trees=trees, plants=plants, bikes=bikes, bcars=bcars,
+    return dict(units=units, parts=parts, doors=doors, obst=obst, floors=floors, labels=labels, bays=bays, trees=trees, ctrees=ctrees, plants=plants, bikes=bikes, bcars=bcars,
                 Z=Z, lamps=[dict(lv=l['lv'], x=round(l['x'], 2), y=round(l['y'], 2), z=round(l['z'], 2)) for l in lamps])
 
+def wall_openings(a, b, z0, z1, cols, sill, head, mat='ctxglass', shop=False):
+    """Rows of windows drawn 4 cm proud of a neighbour's wall from a to b (outside on the right-hand side)."""
+    L = math.hypot(b[0] - a[0], b[1] - a[1]); t = ((b[0] - a[0]) / L, (b[1] - a[1]) / L); n = (t[1], -t[0]); w = L / cols * (.86 if shop else .42)
+    for k in range(cols):
+        c = L * (k + .5) / cols; P = lambda s, o: (a[0] + t[0] * s + n[0] * o, a[1] + t[1] * s + n[1] * o)
+        face('S', 'ctx', mat, [(*P(c - w / 2, .02), z0 + sill), (*P(c + w / 2, .02), z0 + sill), (*P(c + w / 2, .02), z0 + head), (*P(c - w / 2, .02), z0 + head)], (n[0], n[1], 0), .1)
+        for zz in (sill, head): bar('S', 'ctx', 'trim', (*P(c - w / 2 - .06, .03), z0 + zz), (*P(c + w / 2 + .06, .03), z0 + zz), .1, .08, step=9)
+        for s_ in ((-.5, 0, .5) if not shop else (-.5, -.17, .17, .5)): p = P(c + w * s_, .03); bar('S', 'ctx', 'trim', (*p, z0 + sill), (*p, z0 + head), .07, .06, up=(t[0], t[1], 0), step=9)
+
+def house(x0, y0, x1, y1, H, wall, roof, floors_=2, rise=1.9, eave=.7, along='x'):
+    """Neighbouring house with a pitched sheet-metal roof."""
+    S = 'S'; Q = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]; prism(S, 'ctx', Q, -.3, H, wall, dens=.12)
+    e = eave; X0, X1, Y0, Y1 = x0 - e, x1 + e, y0 - e, y1 + e; zb = H - .05
+    if along == 'x': r0, r1 = (X0 + .02, (Y0 + Y1) / 2), (X1 - .02, (Y0 + Y1) / 2); sl = [([(X0, Y0), (X1, Y0)], [r1, r0], (0, -1)), ([(X1, Y1), (X0, Y1)], [r0, r1], (0, 1))]; half = (Y1 - Y0) / 2; G = [((x0, y0), (x0, y1), (-1, 0)), ((x1, y0), (x1, y1), (1, 0))]
+    else: r0, r1 = ((X0 + X1) / 2, Y0 + .02), ((X0 + X1) / 2, Y1 - .02); sl = [([(X1, Y0), (X1, Y1)], [r1, r0], (1, 0)), ([(X0, Y1), (X0, Y0)], [r0, r1], (-1, 0))]; half = (X1 - X0) / 2; G = [((x0, y0), (x1, y0), (0, -1)), ((x0, y1), (x1, y1), (0, 1))]
+    q = math.hypot(rise, half); k = (half - e) / half
+    for (a, b), (c, d), n in sl:
+        face(S, 'ctx', roof, [(*a, zb), (*b, zb), (*c, zb + rise), (*d, zb + rise)], (n[0] * rise / q, n[1] * rise / q, half / q), .1); face(S, 'ctx', 'extwhite', [(*a, zb - .12), (*b, zb - .12), (*c, zb + rise - .12), (*d, zb + rise - .12)], (-n[0] * rise / q, -n[1] * rise / q, -half / q), .08)
+        bar(S, 'ctx', 'trim', (*a, zb - .06), (*b, zb - .06), .14, .16, step=6)
+    bar(S, 'ctx', 'trim', (*r0, zb + rise + .02), (*r1, zb + rise + .02), .3, .06, step=6)
+    for (a, b, n) in G:
+        m = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2); face(S, 'ctx', wall, [(*a, H), (*b, H), (*m, H + rise * k)], (*n, 0), .12); o = (n[0] * e * .98, n[1] * e * .98); f_ = (half) / (half - e)
+        for p in (a, b): w = (m[0] + (p[0] - m[0]) * f_ + o[0], m[1] + (p[1] - m[1]) * f_ + o[1]); bar(S, 'ctx', 'trim', (*w, zb - .04), (m[0] + o[0], m[1] + o[1], zb + rise - .04), .05, .2, step=6)
+    fh = H / floors_
+    for i in range(4):
+        a, b = Q[i], Q[(i + 1) % 4]; L = math.hypot(b[0] - a[0], b[1] - a[1])
+        for f in range(floors_): wall_openings(a, b, f * fh, f * fh + fh, max(1, round(L / 3.4)), 1.0, 2.25)
+
+def shops(x0, y0, x1, y1, H, wall, floors_):
+    S = 'S'; Q = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]; prism(S, 'ctx', Q, -.3, H, wall, top='roofdeck', dens=.12); fh = H / floors_
+    prism(S, 'ctx', [(x0 - .15, y0 - .15), (x1 + .15, y0 - .15), (x1 + .15, y1 + .15), (x0 - .15, y1 + .15)], H, H + .4, 'extwhite', top='roofdeck', dens=.07); flat(S, 'ctx', 'extwhite', Polygon([(x0 - .15, y0 - .15), (x1 + .15, y0 - .15), (x1 + .15, y1 + .15), (x0 - .15, y1 + .15)]).difference(sbox(x0, y0, x1, y1)), H, False, .07)
+    for i in range(4):
+        a, b = Q[i], Q[(i + 1) % 4]; L = math.hypot(b[0] - a[0], b[1] - a[1])
+        for f in range(floors_): wall_openings(a, b, f * fh, f * fh + fh, max(1, round(L / (4.5 if f == 0 and i == 0 else 3.0))), .15 if f == 0 and i == 0 else .95, 2.8 if f == 0 and i == 0 else 2.2, shop=f == 0 and i == 0)
+    box(S, 'ctx', x0 + .3, y0 - 1.6, x1 - .3, y0, 2.95, 3.07, 'fascia', T='roofdeck', B='extwhite', S=None, dens=.08)
+
+def commercial(x0, y0, x1, y1):
+    """Left-hand neighbour: four storeys, terracotta end bays with a grey glazed middle and thin roof slabs."""
+    S = 'S'; H = 13.2; Q = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]; prism(S, 'ctx', Q, -.3, H, 'ctxorange', top='roofdeck', dens=.12); fh = H / 4
+    for i in (1, 3): 
+        for f in range(1, 4): wall_openings(Q[i], Q[(i + 1) % 4], f * fh, f * fh + fh, 6, .9, 2.4)
+    for f in range(1, 4): wall_openings(Q[0], Q[1], f * fh, f * fh + fh, 5, .9, 2.4)
+    xa, xb = x0 + 3.4, x1 - 3.4; box(S, 'ctx', xa, y1, xb, y1 + .7, 3.5, H - .1, 'ctxgrey', T='roofdeck', B='ctxgrey', N=None, dens=.08)
+    for f in range(1, 4): wall_openings((xb, y1 + .7), (xa, y1 + .7), f * fh, f * fh + fh, 5, .45, 2.75)
+    wall_openings((x1, y1), (x0, y1), 0, fh, 4, .15, 2.7, shop=True); box(S, 'ctx', x0 - .2, y1, x1 + .2, y1 + 1.9, 3.12, 3.3, 'ctxgrey', T='roofdeck', B='extwhite', N=None, dens=.08)
+    for z, e in ((H + .02, .7), (H - fh + .1, .45)): 
+        if z > H: box(S, 'ctx', x0 - e, y0 - e, x1 + e, y1 + .7 + e, z, z + .28, 'ctxorange', T='roofdeck', B='extwhite', dens=.08)
+    box(S, 'ctx', xa + 2, y0 + 6, xb - 2, y1 - 6, H + .3, H + 2.6, 'ctxgrey', T='roofdeck', B=None, dens=.06)
+
+def unfinished(x0, y0, x1, y1):
+    """Right-hand neighbour: a bare concrete frame, two slabs on columns, block wall at street level."""
+    S = 'S'; nx, ny = 3, 5; X = [x0 + .2 + (x1 - x0 - .4) * i / nx for i in range(nx + 1)]; Y = [y0 + .2 + (y1 - y0 - .4) * i / ny for i in range(ny + 1)]
+    prism(S, 'ctx', [(x0 + .1, y0 + .1), (x1 - .1, y0 + .1), (x1 - .1, y1 - .1), (x0 + .1, y1 - .1)], -.3, 3.0, 'ctxraw', dens=.1)
+    for k, z in enumerate((3.0, 6.3)):
+        box(S, 'ctx', x0 - .5, y0 - .5, x1 + .5, y1 + .5, z, z + .32, 'ctxraw', T='roofdeck', B='ctxraw', dens=.1)
+        for i, x in enumerate(X):
+            for j, y in enumerate(Y):
+                if 0 < i < nx and 0 < j < ny and k: continue
+                h = 2.98 if k == 0 else (1.5 if (i + j) % 2 else 2.4); box(S, 'ctx', x - .2, y - .2, x + .2, y + .2, z + .32, z + .32 + h, 'ctxraw', T='ctxraw', B=None, dens=.2)
+        if k == 0: box(S, 'ctx', x1 - .3, y0 + .5, x1 - .12, y1 - .5, z + .32, z + 1.5, 'ctxraw', T='ctxraw', B=None, dens=.1)
+
+ctrees = []
+def hill(y): return -.02 - max(0, -7 - y) * .38          # the ground falls away behind the building
+def context():
+    house(25.0, 2, 36, 12.5, 5.6, 'ctx1', 'gired', 2); unfinished(26, 23.5, 38.5, 44)
+    commercial(-21, 17, -3.2, 43); house(-20, 1, -7, 12, 5.4, 'ctx1', 'gired', 2); house(-41, 24, -26, 38, 5.6, 'ctx2', 'gigrey', 2); house(43, 4, 57, 17, 5.5, 'ctx1', 'gired', 2, along='y'); house(42.5, 22, 56, 38, 6, 'ctx2', 'gigreen', 2)
+    for x0, x1, H, w, f in ((-36, -22, 6.8, 'ctx1', 2), (-19.5, -8, 9.8, 'ctx3', 3), (-5, 9, 6.6, 'ctx2', 2), (12, 27, 10, 'ctx1', 3), (30, 43, 6.6, 'ctx3', 2), (46, 62, 9.6, 'ctx2', 3)): y = 61.5 + .0286 * (x0 + 60) ; shops(x0, y, x1, y + 13, H, w, f)
+    # power poles and lines along the far kerb
+    top = []
+    for x in (-34, -8, 18, 44):
+        y = 53.6 + .0286 * (x + 60); lathe('S', 'ctx', 'ctxpole', (x, y, -.1), [(.17, 0), (.15, 4), (.12, 9.2), (.001, 9.21)], 12); bar('S', 'ctx', 'ctxpole', (x, y - 1.0, 8.6), (x, y + 1.0, 8.6), .1, .12, step=9); top.append((x, y))
+        lathe('S', 'ctx', 'grille', (x + .38, y, 6.6), [(.001, 0), (.26, .01), (.26, .85), (.001, .86)], 14); bar('S', 'ctx', 'grille', (x, y, 7.6), (x, y - 1.9, 7.9), .06, .06, step=9); bar('S', 'ctx', 'trim', (x, y - 1.7, 7.88), (x, y - 2.3, 7.93), .16, .07, step=9)
+    for (xa, ya), (xb, yb) in zip(top, top[1:]):
+        for o, z in ((-.9, 8.68), (0, 8.7), (.9, 8.68), (-.12, 6.9), (.05, 6.8), (.14, 6.62), (.05, 6.4), (-.1, 6.2), (.05, 6.05)):
+            P = [(xa + (xb - xa) * t / 12, ya + o + (yb - ya) * t / 12, z - (.8 + (o * 7 + z * 3) % .5) * 4 * (t / 12) * (1 - t / 12)) for t in range(13)]
+            for p, q in zip(P, P[1:]): bar('S', 'ctx', 'dark', p, q, .017, .017, step=99)
+    ctrees.extend([[24.2, 14.6, -.02, 1.15], [33.5, 18.6, -.02, 1.0], [24.0, 19.6, -.02, .9], [-24, 19, -.02, 1.2], [-24.4, 42.6, 0, .95], [40, 14, -.02, 1.3], [39.6, 40, -.02, 1.1], [-27, 60, 0, 1.0], [10.4, 60.6, 0, 1.1], [28.6, 61.4, 0, .95], [-6.4, 59.8, 0, .9]] + [[x, y, hill(y), k] for x, y, k in ((-17, -13, 1.2), (-6, -21, 1.0), (4.5, -26, 1.25), (15, -23, 1.0), (23, -28, 1.3), (31, -17, 1.1), (43, -14, 1.25), (-30, -20, 1.2), (52, -24, 1.2))])
+
 bikes, bcars = [], []
-def line(lv, a, b, z, zf=None, w=.1, mat='line', grp='body'):
+def line(lv, a, b, z, zf=None, w=.1, mat='bayline', grp='body'):
     L = math.hypot(b[0] - a[0], b[1] - a[1]); n = (-(b[1] - a[1]) / L * w / 2, (b[0] - a[0]) / L * w / 2)
     pts = [(a[0] + n[0], a[1] + n[1]), (b[0] + n[0], b[1] + n[1]), (b[0] - n[0], b[1] - n[1]), (a[0] - n[0], a[1] - n[1])]
     if zf: z = min(zf(a[1]), zf(b[1]))
@@ -796,8 +900,8 @@ def bay_row(lv, y0, y1, x0, n, step, z, num, d=1):
 
 def tube_light(lv, x, y, z, L=1.2, axis='x'):
     a, b = ((x - L / 2, y, z), (x + L / 2, y, z)) if axis == 'x' else ((x, y - L / 2, z), (x, y + L / 2, z))
-    bar(lv, 'ceil', 'trim', a, b, .09, .05); bar(lv, 'ceil', 'lamp', (*a[:2], z - .035), (*b[:2], z - .035), .05, .02)
-    lamps.append(dict(lv=lv, x=x, y=y, z=z - .06, power=42, kind='tube', size=L, axis=axis))
+    bar(lv, 'ceil', 'trim', a, b, .09, .05); bar(lv, 'ceil', 'lamp:' + zone_of(lv, None), (*a[:2], z - .035), (*b[:2], z - .035), .05, .02)
+    lamps.append(dict(lv=lv, x=x, y=y, z=z - .06, power=42, kind='tube', size=L, axis=axis, zone=zone_of(lv, None)))
 
 foot_g = Polygon([(.2, .1), (xr(2.4), 2.4), (xr(12.5), 12.5), (9.8, 12.5), (9.8, 33.7), (.2, 33.7)])
 def basements(rampL, rampR, plants):
@@ -942,7 +1046,7 @@ def basements(rampL, rampR, plants):
         if lv == 'B1':
             flat(lv, 'ceil', 'conclight', bldg.difference(HOLE).difference(used), cz, False, .7); court = Polygon([(9.8, 12.5), (xr(12.5), 12.5), (xr(y7), y7), (9.8, y7)]); flat(lv, 'ceil', 'conclight', court, .6, False, .7)
             face(lv, 'ceil', 'conclight', [(9.8, 12.5, .6), (9.8, y7, .6), (9.8, y7, 1.2), (9.8, 12.5, 1.2)], (-1, 0, 0), .5); face(lv, 'ceil', 'conclight', [(9.8, 12.5, .6), (xr(12.5), 12.5, .6), (xr(12.5), 12.5, 1.2), (9.8, 12.5, 1.2)], (0, -1, 0), .5)
-            flat(lv, 'ceil', 'conclight', sbox(.2, y7, 8.0, 33.7), 1.2, False, .6); solids.append((sbox(0, 0, 9.8, 33.7).difference(HOLE), 1.23, 1.46, 'body')); flat(lv, 'ceil', 'conclight', sbox(.2, 0, 9.8, 33.7).difference(HOLE.buffer(.004, join_style=2)), 1.215, False, .3); flat('G', 'body', 'concfloor', foot_g.difference(HOLE.buffer(.004, join_style=2)), 1.465, True, .3); solids.append((court, .63, .85, 'body'))
+            flat(lv, 'ceil', 'conclight', sbox(.2, y7, 8.0, 33.7), 1.2, False, .6); solids.append((sbox(0, 0, 9.8, 33.7).intersection(BACK).difference(HOLE), 1.23, 1.46, 'body')); flat(lv, 'ceil', 'conclight', sbox(.2, 0, 9.8, 33.7).intersection(BACK).difference(HOLE.buffer(.004, join_style=2)), 1.215, False, .3); flat('G', 'body', 'concfloor', foot_g.difference(HOLE.buffer(.004, join_style=2)), 1.465, True, .3); solids.append((court, .63, .85, 'body'))
         else: flat(lv, 'ceil', 'conclight', full.difference(unary_union([ST, RH, used, SIDE])), cz, False, .7); sl = full.difference(unary_union([ST, RH, SIDE])); solids.append((sl, Z['B1'] - .27, Z['B1'] - .04, 'body')); flat('B2', 'ceil', 'conclight', sl, Z['B1'] - .285, False, .3); flat('B1', 'body', 'concfloor', sl, Z['B1'] - .035, True, .3)
         if lv == 'B2':
             t0, t1 = Z['B1'] - .3, Z['B1']

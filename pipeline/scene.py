@@ -2,6 +2,7 @@
 import math, numpy as np, pickle, sys
 from collections import defaultdict
 from shapely.geometry import Polygon, Point, box as sbox
+from shapely.ops import unary_union
 from shapely import prepare, contains_xy
 import mapbox_earcut as earcut
 import geo
@@ -16,6 +17,74 @@ def split(pg, out, lim=.62):
         g = pg.intersection(b)
         for q in (g.geoms if hasattr(g, 'geoms') else [g]):
             if q.geom_type == 'Polygon' and q.area > 1e-3: split(q, out, lim)
+
+RANK = dict(brick=6, extwhite=5, extgrey=5, fascia=5, metalcap=6, tile=4, walktile=4, steptile=4, wctile=4, wcwall=4, oakfloor=4, gymfloor=4, soffit=4, ceiling=3, paint=2, concpaint=2, white=1, concfloor=1, conclight=1)
+LV = dict(B2=0, B1=1, S=2, G=3, L2=4, L3=5, R=6)
+
+def basis(n):
+    """In-plane axes that match the texture coordinates."""
+    if abs(n[2]) > .5: a = np.array([1., 0, 0]) - n * n[0]; b = np.array([0, 1., 0]) - n * n[1]; a /= np.linalg.norm(a); b = np.cross(n, a); return a, b
+    a = np.array([-n[1], n[0], 0.]); a /= np.linalg.norm(a); a *= np.sign(a[0]) if abs(a[0]) > abs(a[1]) else np.sign(a[1]); return a, np.cross(n, a)
+
+def resolve(F):
+    """No two faces may share a plane, or sit a few millimetres apart: the one behind gives way. Overlaps show as thin outlines and flicker."""
+    from shapely.strtree import STRtree
+    out = []; by = defaultdict(list); cut = 0
+    for i, f in enumerate(F):
+        n = np.array(f['n'], float); n /= np.linalg.norm(n); f['i'] = i; f['nn'] = n; f['ab'] = basis(n); P = np.asarray(f['P'], float); f['d'] = float((P @ n).mean())
+        f['pg'] = unary_union([Polygon(np.column_stack([P[t] @ f['ab'][0], P[t] @ f['ab'][1]])).buffer(0) for t in f['T']]); by[tuple(np.round(n, 2) + 0.)].append(f)
+    for L in by.values():
+        tree = STRtree([f['pg'] for f in L])
+        for f in L:
+            if f['mat'] in ('line', 'bayline') or f['grp'].startswith('strip'): out.append(f); continue
+            pg = f['pg']; hit = False
+            for j in tree.query(pg):
+                g = L[j]; dd = g['d'] - f['d']
+                if g is f or dd < -.003 or dd > .037 or g['mat'] in ('line', 'bayline', 'cap') or g['grp'].startswith('strip') or f['nn'] @ g['nn'] < .99995: continue
+                if g['grp'].startswith('part') and not f['grp'].startswith('part'): continue
+                if (f['grp'] == 'ctx') != (g['grp'] == 'ctx'): continue
+                if f['grp'] == 'body' and g['grp'] == 'ceil':  # the ceiling can be lifted off, so the wall behind stays whole but steps back a little
+                    if abs(dd) < .003 and pg.intersection(g['pg']).area > 1e-3: f['P'] = np.asarray(f['P'], float) - f["nn"] * .003
+                    continue
+                if g['lv'] != f['lv'] and (f['lv'][0] == 'B' or g['lv'][0] == 'B' or LV[g['lv']] > LV[f['lv']]): continue
+                same = dd < .003
+                if same and (RANK.get(g['mat'], 3), -g['i']) <= (RANK.get(f['mat'], 3), -f['i']): continue
+                q = pg.difference(g['pg'].buffer(-.001 if same else -.012 if abs(f['nn'][2]) < .5 else -.05, join_style=2))
+                if q.area < pg.area - 1e-5: pg = q; hit = True
+            if not hit: out.append(f); continue
+            cut += 1; a, b = f['ab']
+            pg = pg.buffer(-.0004, join_style=2).buffer(.0004, join_style=2)
+            for q in (pg.geoms if hasattr(pg, 'geoms') else [pg]):
+                if q.geom_type != 'Polygon' or q.area < 4e-4: continue
+                parts = []; split(q, parts)
+                for q in parts:
+                    q = q.simplify(1e-5); rings = [np.array(q.exterior.coords[:-1])] + [np.array(r.coords[:-1]) for r in q.interiors]; v = np.concatenate(rings); ends = np.cumsum([len(r) for r in rings]).astype(np.uint32); t = earcut.triangulate_float64(v, ends).reshape(-1, 3)
+                    if not len(t): continue
+                    P = v[:, :1] * a + v[:, 1:] * b + f['nn'] * f['d']; c = np.array(q.representative_point().coords[0]); h = dict(f, P=P, T=t, st=P[:, :2].copy() if abs(f['nn'][2]) > .5 else np.column_stack([P[:, :2] @ a[:2] / np.linalg.norm(a[:2]), P[:, 2]]), c=tuple(a * c[0] + b * c[1] + f['nn'] * f['d']))
+                    out.append(orient(h))
+    for f in out: [f.pop(k, None) for k in ('pg', 'ab', 'i', 'd')]
+    print('overlaps resolved on', cut, 'faces'); return [f for f in out if len(f['T'])]
+
+def orient(f):
+    P, T, n = f['P'], f['T'], np.array(f['n'], float); V = np.asarray(P)[:, [0, 2, 1]]; N = n[[0, 2, 1]]
+    c = np.cross(V[T[:, 1]] - V[T[:, 0]], V[T[:, 2]] - V[T[:, 0]]) @ N; T = T.copy(); T[c < 0] = T[c < 0][:, ::-1]; f['T'] = T[np.abs(c) > 1e-9]; return f
+
+def edges(F, sol):
+    """Marks which sides of a rectangular face are free outer corners, so the viewer can round them."""
+    def inside(p):
+        r = np.zeros(len(p), bool)
+        for s, a, b, g in sol:
+            m = (p[:, 2] > a) & (p[:, 2] < b) & ~r
+            if m.any(): r[m] = contains_xy(s, p[m, 0], p[m, 1])
+        return r
+    for f in F:
+        st = f['st']; lo, hi = st.min(0), st.max(0); f['bb'] = (lo, hi); f['free'] = (0, 0, 0, 0)
+        if len(st) != 4 or min(hi - lo) < .02 or np.abs(np.minimum(np.abs(st - lo), np.abs(st - hi))).max() > 1e-4 or f['mat'] in ('line', 'bayline', 'grass', 'asphalt') or f['grp'] == 'ctx': continue
+        P = np.asarray(f['P'], float); n = np.array(f['n'], float); C = np.linalg.lstsq(np.column_stack([st, np.ones(4)]), P, rcond=None)[0]; fr = []
+        for ax, v, sg in ((0, lo[0], -1), (0, hi[0], 1), (1, lo[1], -1), (1, hi[1], 1)):
+            u = np.linspace(lo[1 - ax], hi[1 - ax], 9)[1:-1]; q = np.zeros((7, 3)); q[:, ax] = v + sg * .012; q[:, 1 - ax] = u; q[:, 2] = 1; p = q @ C
+            fr.append(int((~inside(p - n * .012) & ~inside(p + n * .012)).mean() > .7))
+        f['free'] = tuple(fr)
 
 def make():
     data = geo.build(); F = []
@@ -54,7 +123,7 @@ def make():
             m = (S[:, 2] > a + .002) & (S[:, 2] < b - .002) & ~inside
             if m.any(): inside[m] = contains_xy(p, S[m, 0], S[m, 1])
         if not inside.all(): keep.append(f)
-    print('faces', len(F), '->', len(keep)); F = keep
+    print('faces', len(F), '->', len(keep)); F = keep; edges(F, sol); F = resolve(F)
     # which unit does a face look into
     U = [(u['id'], u['lv'], u['z'], Polygon(u['poly'])) for u in data['units']]
     def owner(lv, c, n):
